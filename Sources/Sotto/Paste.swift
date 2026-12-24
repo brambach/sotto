@@ -1,0 +1,111 @@
+import AppKit
+import Carbon.HIToolbox
+import SottoCore
+
+@MainActor
+struct Destination {
+    private let pid: pid_t
+    private let element: AXUIElement?
+    private let window: AXUIElement?
+
+    private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        AXUIElementSetMessagingTimeout(element, 0.12)
+        var result: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success else { return nil }
+        return result
+    }
+
+    private static func focused(_ pid: pid_t, _ key: String) -> AXUIElement? {
+        guard let value = attribute(AXUIElementCreateApplication(pid), key),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    init?() {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        pid = app.processIdentifier
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.12)
+        element = Self.focused(pid, kAXFocusedUIElementAttribute)
+        window = Self.focused(pid, kAXFocusedWindowAttribute)
+    }
+
+    var screen: NSScreen? {
+        guard let window, let display = NSScreen.screens.first,
+              let value = Self.attribute(window, kAXPositionAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        guard AXValueGetValue(value as! AXValue, .cgPoint, &point) else { return nil }
+        point.y = display.frame.maxY - point.y - 1
+        return NSScreen.screens.first { $0.frame.contains(point) }
+    }
+
+    var current: Bool {
+        guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        let activeWindow = Self.focused(pid, kAXFocusedWindowAttribute)
+        if let window, let activeWindow, window != activeWindow { return false }
+        let now = Self.focused(pid, kAXFocusedUIElementAttribute)
+        if let now {
+            if Self.attribute(now, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return false }
+            if let element, element != now {
+                // Browser accessibility trees can replace a node while preserving its identifier.
+                guard let window, window == activeWindow,
+                      let id = Self.attribute(element, kAXIdentifierAttribute) as? String, !id.isEmpty,
+                      id == Self.attribute(now, kAXIdentifierAttribute) as? String else { return false }
+            }
+        } else if element != nil && (window == nil || window != activeWindow) { return false }
+        return true
+    }
+}
+
+@MainActor
+final class Paste {
+    static let eventTag: Int64 = 0x534F54544F
+    private var saved: Clipboard?
+    private var pending: Task<Void, Never>?
+
+    func restore() {
+        pending?.cancel()
+        saved?.restore()
+        saved = nil
+    }
+
+    static func pasteKey() -> CGKeyCode {
+        let source = TISCopyCurrentKeyboardLayoutInputSource().takeRetainedValue()
+        guard let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return 9 }
+        let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue()
+        let layout = UnsafeRawPointer(CFDataGetBytePtr(data)!).assumingMemoryBound(to: UCKeyboardLayout.self)
+        for code in UInt16(0)...50 {
+            var state: UInt32 = 0
+            var count = 0
+            var output = [UniChar](repeating: 0, count: 4)
+            let status = UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
+                                        UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                                        &state, output.count, &count, &output)
+            if status == noErr, count == 1, output[0] == 118 || output[0] == 86 { return code }
+        }
+        return 9
+    }
+
+    func insert(_ text: String, into target: Destination) -> Bool {
+        restore()
+        let code = Self.pasteKey()
+        guard target.current, let source = CGEventSource(stateID: .privateState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false),
+              let backup = Clipboard(.general, replacingWith: text) else { return false }
+        saved = backup
+        guard target.current else { restore(); return false }
+        for event in [down, up] {
+            event.flags = .maskCommand
+            event.setIntegerValueField(.eventSourceUserData, value: Self.eventTag)
+            event.post(tap: .cghidEventTap)
+        }
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(750))
+            guard !Task.isCancelled else { return }
+            self?.restore()
+        }
+        return true
+    }
+}

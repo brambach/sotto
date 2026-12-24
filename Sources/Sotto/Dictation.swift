@@ -1,0 +1,284 @@
+import AppKit
+import AVFoundation
+import FoundationModels
+import ServiceManagement
+import SottoCore
+import SwiftUI
+
+@Observable @MainActor
+final class Dictation {
+    enum Phase: String { case idle = "Ready", recording = "Listening", processing = "Transcribing" }
+
+    var phase: Phase = .idle
+    var history = History()
+    var message: String? { didSet { updateStatus() } }
+    var microphoneAllowed = false
+    var microphoneUID: String? {
+        didSet { UserDefaults.standard.set(microphoneUID, forKey: "microphoneUID") }
+    }
+    var accessible = false
+    var listening = false
+    var installed = FileManager.default.fileExists(atPath: Recognizer.marker.path)
+    var downloading: Double?
+    var loaded = false
+    var step = 1
+    var testing = false
+    var testText = ""
+    var picking = false { didSet { keys.paused = picking } }
+    var launch = SMAppService.mainApp.status == .enabled
+    var shortcut: Shortcut {
+        didSet {
+            keys.reset()
+            keys.shortcut = shortcut
+            UserDefaults.standard.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut")
+        }
+    }
+    var toggle: Bool {
+        didSet {
+            keys.toggle = toggle
+            UserDefaults.standard.set(toggle, forKey: "toggle")
+        }
+    }
+    var timeout: IdleTimeout {
+        didSet {
+            UserDefaults.standard.set(timeout.rawValue, forKey: "timeout")
+            scheduleUnload()
+        }
+    }
+    var cleanup: Cleanup {
+        didSet { UserDefaults.standard.set(cleanup.rawValue, forKey: "cleanup") }
+    }
+
+    @ObservationIgnored var updateStatus: () -> Void = {}
+    @ObservationIgnored var setup: () -> Void = {}
+    @ObservationIgnored private let keys = KeyListener()
+    @ObservationIgnored private let mic = Microphone()
+    @ObservationIgnored private let recognizer = Recognizer()
+    @ObservationIgnored private let paste = Paste()
+    @ObservationIgnored private lazy var pill = Pill()
+    @ObservationIgnored private var target: Destination?
+    @ObservationIgnored private var isTest = false
+    @ObservationIgnored private var failed = false
+    @ObservationIgnored private var startup: Task<Capture, Error>?
+    @ObservationIgnored private var capture: Capture?
+    @ObservationIgnored private var session = UUID()
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var unloadTask: Task<Void, Never>?
+
+    init() {
+        let defaults = UserDefaults.standard
+        microphoneUID = defaults.string(forKey: "microphoneUID")
+        shortcut = defaults.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .globe
+        toggle = defaults.bool(forKey: "toggle")
+        timeout = (defaults.object(forKey: "timeout") as? Int).flatMap(IdleTimeout.init) ?? .five
+        cleanup = defaults.string(forKey: "cleanup").flatMap(Cleanup.init) ?? .off
+        keys.shortcut = shortcut
+        keys.toggle = toggle
+        keys.handle = { [weak self] action in
+            DispatchQueue.main.async { self?.perform(action) }
+        }
+    }
+
+    var ready: Bool { microphoneAllowed && accessible && listening && installed }
+    var status: String {
+        if phase != .idle { return phase.rawValue }
+        if downloading != nil { return "Setting up Parakeet" }
+        return ready ? "Ready" : "Finish setup"
+    }
+
+    func refresh() {
+        microphoneAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        accessible = AXIsProcessTrusted()
+        if accessible && microphoneAllowed {
+            listening = keys.start()
+        } else {
+            keys.stop()
+            listening = false
+        }
+        launch = SMAppService.mainApp.status == .enabled
+        updateStatus()
+    }
+
+    func requestMic() {
+        if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+            Task {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+                refresh()
+            }
+        } else { privacy("Microphone") }
+    }
+
+    func requestAccessibility() {
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        privacy("Accessibility")
+    }
+
+    private func privacy(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func setLogin(_ value: Bool) {
+        do {
+            if value { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch { message = error.localizedDescription }
+        launch = SMAppService.mainApp.status == .enabled
+    }
+
+    func install() {
+        guard downloading == nil, phase == .idle else { return }
+        downloading = 0
+        message = nil
+        unloadTask?.cancel()
+        Task {
+            defer {
+                downloading = nil
+                scheduleUnload()
+                updateStatus()
+            }
+            do {
+                await recognizer.unload()
+                loaded = false
+                _ = try await recognizer.request(nil) { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, let old = self.downloading else { return }
+                        self.downloading = max(old, fraction)
+                    }
+                }
+                loaded = true
+                try Data().write(to: Recognizer.marker, options: .atomic)
+                installed = true
+                if step == 2 { step = 3 }
+            } catch { message = "Couldn’t load Parakeet. \(error.localizedDescription)" }
+        }
+    }
+
+    private func scheduleUnload() {
+        unloadTask?.cancel()
+        guard loaded, timeout != .never, phase == .idle, downloading == nil else { return }
+        unloadTask = Task {
+            try? await Task.sleep(for: .seconds(timeout.rawValue))
+            guard !Task.isCancelled else { return }
+            unload()
+        }
+    }
+
+    func unload() {
+        guard phase == .idle, downloading == nil else { return }
+        unloadTask?.cancel()
+        loaded = false
+        Task { await recognizer.unload() }
+    }
+
+    private func perform(_ action: KeyGesture.Action) {
+        switch action {
+        case .start:
+            guard phase == .idle, downloading == nil else { keys.reset(); return }
+            guard ready else { keys.reset(); setup(); return }
+            message = nil
+            failed = false
+            isTest = testing && NSApp.isActive && step == 3
+            target = isTest ? nil : Destination()
+            unloadTask?.cancel()
+            phase = .recording
+            let id = UUID()
+            session = id
+            let task = Task {
+                try await mic.start(uid: microphoneUID) { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.session == id, self.phase == .recording else { return }
+                        self.message = "The microphone changed. Sotto stopped recording."
+                        self.perform(.stop)
+                        self.keys.reset()
+                    }
+                }
+            }
+            startup = task
+            pill.show(on: target?.screen) { [weak self] in self?.capture?.rms() ?? 0 }
+            Task {
+                do {
+                    let value = try await task.value
+                    if session == id, phase == .recording { capture = value }
+                } catch {
+                    guard session == id, phase == .recording else { return }
+                    failed = true
+                    message = error.localizedDescription
+                    keys.reset()
+                }
+            }
+            watchdog = Task {
+                try? await Task.sleep(for: .seconds(600))
+                guard !Task.isCancelled else { return }
+                perform(.stop)
+                keys.reset()
+            }
+        case .cancel, .stop:
+            guard phase == .recording else { return }
+            watchdog?.cancel()
+            phase = .processing
+            if action == .stop { pill.transcribing() }
+            Task {
+                do { _ = try await startup?.value } catch {
+                    failed = true
+                    message = error.localizedDescription
+                }
+                startup = nil
+                let audio = await mic.stop()
+                capture = nil
+                guard action == .stop, audio.count >= 19_200 else {
+                    finish()
+                    return
+                }
+                await transcribe(audio)
+            }
+        }
+        updateStatus()
+    }
+
+    private func transcribe(_ audio: Data) async {
+        defer { finish() }
+        do {
+            let raw = try await recognizer.request(audio).trimmingCharacters(in: .whitespacesAndNewlines)
+            loaded = true
+            let (text, fallback) = await recognizer.clean(raw, mode: cleanup)
+            guard !text.isEmpty else {
+                failed = true
+                message = "I didn’t hear anything. Try again."
+                return
+            }
+            if fallback { message = "Sotto skipped Apple cleanup and kept your wording." }
+            if isTest {
+                testText = text
+            } else {
+                history.insert(text)
+                if let target, paste.insert(text, into: target) { return }
+                failed = true
+                message = NSPasteboard.general.accessBehavior == .alwaysDeny
+                    ? "Allow Sotto in System Settings under Privacy & Security, then Paste from Other Apps."
+                    : "Couldn’t paste safely. Click the transcript to copy it."
+            }
+        } catch {
+            failed = true
+            loaded = false
+            message = "Couldn’t transcribe. \(error.localizedDescription)"
+        }
+    }
+
+    private func finish() {
+        target = nil
+        phase = .idle
+        pill.hide(failure: failed && !isTest ? "Check Sotto" : nil)
+        scheduleUnload()
+        updateStatus()
+    }
+
+    func cancel() { keys.reset() }
+    func shutdown() {
+        keys.stop()
+        paste.restore()
+    }
+}
