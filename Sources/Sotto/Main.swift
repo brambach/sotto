@@ -137,7 +137,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         check?.invalidate()
         check = nil
         model.testing = false
-        model.testText = ""
         window = nil
     }
 

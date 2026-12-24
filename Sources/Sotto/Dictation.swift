@@ -22,8 +22,16 @@ final class Dictation {
     var downloading: Double?
     var loaded = false
     var step = 1
-    var testing = false
+    var testing = false {
+        didSet {
+            if !testing {
+                testText = ""
+                didTestDictation = false
+            }
+        }
+    }
     var testText = ""
+    private(set) var didTestDictation = false
     var picking = false { didSet { keys.paused = picking } }
     var launch = SMAppService.mainApp.status == .enabled
     var shortcut: Shortcut {
@@ -239,6 +247,12 @@ final class Dictation {
         updateStatus()
     }
 
+    func showTestTranscript(_ text: String) {
+        guard testing else { return }
+        testText = text
+        didTestDictation = true
+    }
+
     private func transcribe(_ audio: Data) async {
         defer { finish() }
         do {
@@ -252,7 +266,7 @@ final class Dictation {
             }
             if fallback { message = "Sotto skipped Apple cleanup and kept your wording." }
             if isTest {
-                testText = text
+                showTestTranscript(text)
             } else {
                 history.insert(text)
                 if let target, paste.insert(text, into: target) { return }

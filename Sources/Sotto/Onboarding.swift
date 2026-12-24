@@ -95,7 +95,7 @@ struct Onboarding: View {
             } else if model.step == 1 {
                 Text("Allow clipboard access when asked so Sotto can restore what you copied.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-            } else if model.step == 3 && model.shortcut == .globe {
+            } else if model.step == 3 && !model.didTestDictation && model.shortcut == .globe {
                 Text("If fn opens emoji, set the Globe key to Do Nothing in Keyboard settings.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
@@ -110,7 +110,13 @@ struct Onboarding: View {
                     .buttonStyle(.glassProminent).tint(.white).foregroundStyle(blocked ? Color.white : Color.black)
                     .controlSize(.large).keyboardShortcut(.defaultAction)
                     .disabled(blocked)
-            }.padding(.bottom, 26)
+            }
+            .overlay {
+                if model.step == 3 && model.didTestDictation && model.phase == .idle {
+                    GitHubLink()
+                }
+            }
+            .padding(.bottom, 26)
         }
         .frame(width: 416, height: 456)
         .padding(.horizontal, 32)

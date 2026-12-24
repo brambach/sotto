@@ -66,3 +66,17 @@ import SottoCore
     #expect(keys.receive(.keyUp, key))
     #expect(!keys.receive(.keyDown, key))
 }
+
+@Test @MainActor func onboardingOnlyCountsCompletedDictation() {
+    let model = Dictation()
+    model.testing = true
+    model.testText = "Typed in the editor"
+    #expect(!model.didTestDictation)
+    model.showTestTranscript("Spoken words")
+    #expect(model.didTestDictation)
+    #expect(model.testText == "Spoken words")
+    model.testing = false
+    model.showTestTranscript("Late result")
+    #expect(model.testText.isEmpty)
+    #expect(!model.didTestDictation)
+}

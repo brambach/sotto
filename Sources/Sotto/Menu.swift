@@ -2,6 +2,21 @@ import AppKit
 import SwiftUI
 import SottoCore
 
+struct GitHubLink: View {
+    var body: some View {
+        Link(destination: URL(string: "https://github.com/brambach/sotto")!) {
+            HStack(spacing: 5) {
+                Image(systemName: "star").imageScale(.small)
+                Text("Star on GitHub")
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .help("Open Sotto on GitHub")
+    }
+}
+
 struct MenuContent: View {
     @Bindable var model: Dictation
     @State var settings = false
@@ -43,12 +58,14 @@ struct MenuContent: View {
             HStack {
                 if !model.ready {
                     Button("Finish setup") { model.setup() }
-                } else {
+                    Spacer()
+                } else if !settings {
                     Text(model.shortcut.label).font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                     Text(model.toggle ? "Hold or tap" : "Hold to talk").foregroundStyle(.secondary)
                 }
+                if settings { GitHubLink() }
                 Spacer()
                 Button("Quit Sotto") { NSApp.terminate(nil) }.keyboardShortcut("q")
             }.buttonStyle(.plain).font(.callout)

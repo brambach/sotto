@@ -14,6 +14,8 @@ extension AppDelegate {
             model.downloading = nil
             model.step = 3
             try await capture(window, "test")
+            model.showTestTranscript("Let’s move the design review to Thursday afternoon.")
+            try await capture(window, "test-complete")
             window?.close()
             model.microphoneAllowed = true
             model.accessible = true
