@@ -40,6 +40,27 @@ struct Destination {
         return NSScreen.screens.first { $0.frame.contains(point) }
     }
 
+    var selection: CFRange? {
+        guard let element, let value = Self.attribute(element, kAXSelectedTextRangeAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0 else { return nil }
+        return range
+    }
+
+    func inserted(_ text: String, at start: Int) -> Bool {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let element, let after = selection,
+              Paste.caretAdvanced(after, from: start, by: text) else { return false }
+        // Only ask for the inserted span. Some editors expose the caret alone.
+        var range = CFRange(location: start, length: text.utf16.count)
+        guard let parameter = AXValueCreate(.cfRange, &range) else { return false }
+        var result: CFTypeRef?
+        let status = AXUIElementCopyParameterizedAttributeValue(
+            element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result)
+        return status == .parameterizedAttributeUnsupported || (result as? String) == text
+    }
+
     var current: Bool {
         guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
         let activeWindow = Self.focused(pid, kAXFocusedWindowAttribute)
@@ -63,8 +84,15 @@ final class Paste {
     static let eventTag: Int64 = 0x534F54544F
     private var saved: Clipboard?
     private var pending: Task<Void, Never>?
+    private var feedback: Task<Void, Never>?
+
+    static func caretAdvanced(_ after: CFRange, from start: Int, by text: String) -> Bool {
+        after.length == 0 && after.location > start && after.location - start == text.utf16.count
+    }
 
     func restore() {
+        feedback?.cancel()
+        feedback = nil
         pending?.cancel()
         saved?.restore()
         saved = nil
@@ -87,7 +115,7 @@ final class Paste {
         return 9
     }
 
-    func insert(_ text: String, into target: Destination) -> Bool {
+    func insert(_ text: String, into target: Destination, confirmed: (() -> Void)? = nil) -> Bool {
         restore()
         let code = Self.pasteKey()
         guard target.current, let source = CGEventSource(stateID: .privateState),
@@ -95,11 +123,24 @@ final class Paste {
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false),
               let backup = Clipboard(.general, replacingWith: text) else { return false }
         saved = backup
+        let start = confirmed == nil ? nil : target.selection?.location
         guard target.current else { restore(); return false }
         for event in [down, up] {
             event.flags = .maskCommand
             event.setIntegerValueField(.eventSourceUserData, value: Self.eventTag)
             event.post(tap: .cghidEventTap)
+        }
+        if let start, let confirmed {
+            feedback = Task {
+                for delay in [50, 100, 200] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled else { return }
+                    if target.inserted(text, at: start) {
+                        confirmed()
+                        return
+                    }
+                }
+            }
         }
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(750))

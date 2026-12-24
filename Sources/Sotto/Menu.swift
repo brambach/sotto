@@ -170,6 +170,19 @@ struct MenuContent: View {
                 Text("Uses Apple’s on-device model when available. Otherwise Sotto only removes fillers.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            HStack(spacing: 10) {
+                Text("Tactile sounds")
+                Spacer()
+                Slider(value: $model.sounds.volume, in: 0...1) { editing in
+                    if !editing { Task { await model.sounds.play(.start) } }
+                }
+                .accessibilityLabel("Tactile sound volume")
+                .accessibilityValue(model.sounds.volume.formatted(.percent.precision(.fractionLength(0))))
+                .controlSize(.small).tint(.white).frame(width: 105)
+                .disabled(!model.sounds.enabled)
+                Toggle("Tactile sounds", isOn: $model.sounds.enabled)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
             HStack {
                 Text("Launch at login")
                 Spacer()

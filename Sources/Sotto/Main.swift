@@ -25,11 +25,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     let popover = NSPopover()
     var window: NSWindow?
     var monitoring: Any?
+    private var outsideClick: Any?
+    private var localClick: Any?
     var check: Timer?
     var preview = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let button = item.button
+        button?.sendAction(on: .leftMouseDown)
         button?.target = self
         button?.action = #selector(openMenu)
         popover.behavior = .transient
@@ -78,8 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc func openMenu() {
         if popover.isShown {
-            popover.animates = false
-            popover.performClose(nil)
+            dismissMenu()
             return
         }
         popover.animates = true
@@ -93,13 +95,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.contentViewController?.view.window?.makeKey()
     }
 
+    private func dismissMenu() {
+        guard popover.isShown else { return }
+        popover.animates = false
+        popover.close()
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        outsideClick = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] event in
+            self?.dismissForOutsideClick(at: event.locationInWindow)
+        }
+        localClick = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+            guard let self, self.popover.isShown else { return event }
+            if let bar = self.item.button?.window, event.window === bar {
+                // Consume this press so the status button can't open it a second time.
+                self.openMenu()
+                return nil
+            }
+            if event.window == nil {
+                self.dismissForOutsideClick(at: event.locationInWindow)
+            } else if event.window === self.window {
+                self.dismissMenu()
+            }
+            return event
+        }
+    }
+
+    func dismissForOutsideClick(at point: NSPoint) {
+        guard popover.isShown else { return }
+        if let button = item.button, let bar = button.window,
+           bar.convertToScreen(button.convert(button.bounds, to: nil)).contains(point) { return }
+        if popover.contentViewController?.view.window?.frame.contains(point) == true { return }
+        dismissMenu()
+    }
+
+    @objc private func appActivated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        dismissMenu()
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self,
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        if let outsideClick { NSEvent.removeMonitor(outsideClick) }
+        if let localClick { NSEvent.removeMonitor(localClick) }
+        outsideClick = nil
+        localClick = nil
+    }
+
     func popoverDidClose(_ notification: Notification) {
         model.picking = false
         popover.contentViewController = nil
     }
 
     func showSetup() {
-        popover.performClose(nil)
+        dismissMenu()
         if !preview { model.refresh() }
         if window == nil {
             let card = SetupWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 456),

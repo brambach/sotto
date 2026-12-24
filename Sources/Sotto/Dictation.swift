@@ -10,6 +10,7 @@ final class Dictation {
     enum Phase: String { case idle = "Ready", recording = "Listening", processing = "Transcribing" }
 
     var phase: Phase = .idle
+    var sounds = TactileSounds()
     var history = History()
     var message: String? { didSet { updateStatus() } }
     var microphoneAllowed = false
@@ -210,7 +211,10 @@ final class Dictation {
             Task {
                 do {
                     let value = try await task.value
-                    if session == id, phase == .recording { capture = value }
+                    if session == id, phase == .recording {
+                        capture = value
+                        await sounds.play(.start)
+                    }
                 } catch {
                     guard session == id, phase == .recording else { return }
                     failed = true
@@ -236,6 +240,7 @@ final class Dictation {
                 }
                 startup = nil
                 let audio = await mic.stop()
+                if action == .stop, capture != nil { Task { await sounds.play(.stop) } }
                 capture = nil
                 guard action == .stop, audio.count >= 19_200 else {
                     finish()
@@ -269,7 +274,12 @@ final class Dictation {
                 showTestTranscript(text)
             } else {
                 history.insert(text)
-                if let target, paste.insert(text, into: target) { return }
+                let id = session
+                let confirmed: (() -> Void)? = sounds.audible ? { [weak self] in
+                    guard let self, self.session == id else { return }
+                    Task { await self.sounds.play(.paste) }
+                } : nil
+                if let target, paste.insert(text, into: target, confirmed: confirmed) { return }
                 failed = true
                 message = NSPasteboard.general.accessBehavior == .alwaysDeny
                     ? "Allow Sotto in System Settings under Privacy & Security, then Paste from Other Apps."

@@ -10,7 +10,7 @@ Keep the app in a stable location before granting permissions or enabling launch
 
 ## Tests
 
-`swift test` runs the unit tests without a microphone or model. Two additional tests run only when you opt in.
+`swift test` runs the unit tests without a microphone or model. Three additional tests run only when you opt in.
 
 After building the release app and downloading Parakeet in setup, run
 
@@ -27,6 +27,8 @@ SOTTO_CHECK_INPUT=1 swift test --filter microphoneRouting
 ```
 
 The test briefly opens the mic Auto picks and the built-in mic, counts frames and discards the audio. It checks that Bluetooth mics stay idle, the output format stays the same and capture stops.
+
+After building the app, run `SOTTO_CHECK_SOUNDS=1 swift test --filter tactilePlaybackRoute` to play all three bundled sounds. This checks the output device, sample rate and channel count during playback and verifies that Bluetooth microphones stay idle.
 
 ## Screenshots
 

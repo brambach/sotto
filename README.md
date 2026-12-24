@@ -54,6 +54,8 @@ If **fn** opens the emoji picker, set the Globe key to **Do Nothing** in System 
 
 Click the waveform to see your last ten transcripts, then click one to copy it. Open Settings to change the mic, enable **Hold or toggle**, adjust when the model unloads or launch Sotto at login. Press **Esc** to cancel a recording.
 
+**Tactile sounds** are on by default. A soft thock marks the start and end of recording. A double tap follows a paste when Sotto can verify that the cursor advanced. Adjust the volume in Settings or turn sounds off.
+
 <p align="center">
   <img src="docs/images/menu.png" width="326" alt="Recent transcripts with one-click copy">
   <img src="docs/images/settings.png" width="326" alt="Settings for the shortcut, microphone, model and text cleanup">

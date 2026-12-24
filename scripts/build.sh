@@ -19,6 +19,8 @@ bin="$(swift build -c release --arch arm64 --show-bin-path)"
 mkdir -p "$app/Contents/"{MacOS,Resources}
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
+mkdir -p "$app/Contents/Resources/Sounds"
+cp Resources/Sounds/{start,stop,paste}.wav "$app/Contents/Resources/Sounds/"
 cp -Rf Resources/Licenses "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/"
 cp "$bin/Sotto" "$app/Contents/MacOS/"
