@@ -9,6 +9,7 @@ final class Pill {
     private var dismissal: Task<Void, Never>?
 
     init() {
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -133,11 +134,19 @@ private struct CapsuleView: View {
         .fixedSize()
         .frame(width: state.width, height: 32)
         .background {
-            if opaque { Capsule().fill(Color(white: 0.11)) }
-            else { Capsule().fill(.clear).glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule()) }
+            if opaque { Capsule().fill(Color(white: 0.13)) }
+            else {
+                Capsule().fill(LinearGradient(colors: [.white.opacity(0.09), .white.opacity(0.02)],
+                                              startPoint: .top, endPoint: .bottom))
+                    .glassEffect(.regular, in: Capsule())
+            }
         }
-        .overlay(Capsule().strokeBorder(.white.opacity(contrast == .increased ? 0.8 : 0.22), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.23), radius: 6, y: 3)
+        .overlay {
+            Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.08), .white.opacity(0.2)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
+                                   lineWidth: contrast == .increased ? 1.5 : 0.5)
+        }
+        .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
         .environment(\.colorScheme, .dark)
         .opacity(state == .idle ? 0 : 1)
         .scaleEffect(state == .idle && !still ? 0.86 : 1)
@@ -165,7 +174,6 @@ private struct MeterHost: NSViewRepresentable {
 @MainActor
 private final class VoiceMeter: NSView {
     private let glow = CALayer()
-    private let shimmer = CALayer()
     private let bars = (0..<13).map { _ in CALayer() }
     private var levels = [CGFloat](repeating: 0, count: 7)
     private var timer: Timer?
@@ -176,16 +184,12 @@ private final class VoiceMeter: NSView {
         super.init(frame: NSRect(x: 0, y: 0, width: 136, height: 72))
         wantsLayer = true
         glow.frame = bounds
-        glow.contents = Self.rim(shift: 0)
-        shimmer.frame = glow.bounds
-        shimmer.contents = Self.rim(shift: 0.17)
-        shimmer.opacity = 0
-        glow.addSublayer(shimmer)
+        glow.contents = Self.rim()
         layer?.addSublayer(glow)
         for (index, bar) in bars.enumerated() {
-            bar.position = CGPoint(x: CGFloat(index - 6) * 5 + 68, y: 36)
+            bar.position = CGPoint(x: CGFloat(index - 6) * 4.5 + 68, y: 36)
             bar.backgroundColor = NSColor.white.cgColor
-            bar.cornerRadius = 1.5
+            bar.cornerRadius = 1.25
             bar.opacity = 1 - Float(abs(index - 6)) * 0.035
             layer?.addSublayer(bar)
         }
@@ -203,7 +207,6 @@ private final class VoiceMeter: NSView {
         timer?.invalidate()
         timer = nil
         input = nil
-        shimmer.removeAllAnimations()
     }
 
     func configure(still: Bool, opaque: Bool) {
@@ -217,16 +220,7 @@ private final class VoiceMeter: NSView {
         timer?.invalidate()
         guard input != nil else { return }
         tick()
-        shimmer.removeAllAnimations()
         guard !still else { return }
-        let drift = CABasicAnimation(keyPath: "opacity")
-        drift.fromValue = 0
-        drift.toValue = 0.9
-        drift.autoreverses = true
-        drift.duration = 1.85
-        drift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        drift.repeatCount = .infinity
-        shimmer.add(drift, forKey: "drift")
         let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -243,20 +237,20 @@ private final class VoiceMeter: NSView {
         let time = ProcessInfo.processInfo.systemUptime
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        glow.opacity = still ? 0.62 : Float(0.32 + 0.68 * envelope)
+        glow.opacity = still ? 0.12 : Float(0.04 + 0.25 * envelope)
         for (i, bar) in bars.enumerated() {
             let distance = abs(i - 6)
             let pulse = 0.79 + 0.21 * cos(time * 13 - Double(distance) * 1.45)
             let amplitude = still ? (distance.isMultiple(of: 2) ? 0.72 : 0.44) : levels[distance] * pulse
-            let height = 3 + amplitude * CGFloat(16 - 2 * distance)
-            bar.bounds = CGRect(x: 0, y: 0, width: 3, height: height)
+            let height = 2.5 + amplitude * CGFloat(14 - 2 * distance)
+            bar.bounds = CGRect(x: 0, y: 0, width: 2.5, height: height)
         }
         CATransaction.commit()
     }
 
     // Rasterize the feathered light once at Retina resolution. The system draws the material.
-    private static func rim(shift: Double) -> CGImage? {
-        let palette = [0x51ebff, 0x258cff, 0x9963ff, 0xff4593, 0xffad58, 0xff558a]
+    private static func rim() -> CGImage? {
+        let palette = [0x7aceef, 0x9cb9f6, 0xb9b5f0, 0xdcb3de, 0xffadc1, 0xf2c6b6]
         let width = 272, height = 144
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -267,9 +261,9 @@ private final class VoiceMeter: NSView {
             for col in 0..<width {
                 let x = (Double(col) + 0.5) / 2 - 68
                 let d = hypot(max(0, abs(x) - 32), y) - 15.4
-                let light = 0.65 * exp(-d * d / 1.1) + 0.32 * exp(-d * d / 19) + 0.12 * exp(-d * d / 95)
-                let alpha = min(1, light * (0.79 + 0.21 * sin(x / 13 + y / 9 + shift * 9)))
-                let position = min(4.99, max(0, (x + 48 + y * 0.55) / 25 + shift * 5))
+                let light = 0.7 * exp(-d * d / 0.55) + 0.24 * exp(-d * d / 6)
+                let alpha = min(1, light * (0.68 + 0.3 * sin(x / 15 + y / 14)))
+                let position = min(4.99, max(0, (x + 48 + y * 0.55) / 21))
                 let i = Int(position)
                 let fraction = position - Double(i)
                 let base = (row * width + col) * 4
