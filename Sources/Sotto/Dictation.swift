@@ -68,6 +68,8 @@ final class Dictation {
     @ObservationIgnored private var target: Destination?
     @ObservationIgnored private var isTest = false
     @ObservationIgnored private var failed = false
+    @ObservationIgnored private var posted = false
+    @ObservationIgnored private var blocked = false
     @ObservationIgnored private var startup: Task<Capture, Error>?
     @ObservationIgnored private var preparation: Task<Void, Never>?
     @ObservationIgnored private var capture: Capture?
@@ -191,6 +193,8 @@ final class Dictation {
             guard ready else { keys.reset(); setup(); return }
             message = nil
             failed = false
+            posted = false
+            blocked = false
             isTest = testing && NSApp.isActive && step == 3
             unloadTask?.cancel()
             phase = .recording
@@ -290,11 +294,15 @@ final class Dictation {
             } else {
                 history.insert(text)
                 let id = session
-                let confirmed: (() -> Void)? = sounds.audible ? { [weak self] in
-                    guard let self, self.session == id else { return }
-                    Task { await self.sounds.play(.paste) }
-                } : nil
-                if let target, paste.insert(text, into: target, confirmed: confirmed) { return }
+                if let target {
+                    posted = paste.insert(text, into: target) { [weak self] in
+                        guard let self, self.session == id else { return }
+                        self.pill.pasted()
+                        if self.sounds.audible { Task { await self.sounds.play(.paste) } }
+                    }
+                    if posted { return }
+                }
+                blocked = true
                 failed = true
                 message = NSPasteboard.general.accessBehavior == .alwaysDeny
                     ? "Allow Sotto in System Settings under Privacy & Security, then Paste from Other Apps."
@@ -310,7 +318,9 @@ final class Dictation {
     private func finish() {
         target = nil
         phase = .idle
-        pill.hide(failure: failed && !isTest ? "Check Sotto" : nil)
+        if posted { pill.awaitConfirmation() }
+        else if blocked { pill.hide(failure: "Copy from Recent") }
+        else { pill.hide(failure: failed && !isTest ? "Check Sotto" : nil) }
         scheduleUnload()
         updateStatus()
     }

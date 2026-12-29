@@ -33,13 +33,28 @@ extension AppDelegate {
             for screen in NSScreen.screens where scales.insert(screen.backingScaleFactor).inserted {
                 let suffix = scales.count == 1 ? "" : "-\(Int(screen.backingScaleFactor))x"
                 let pill = Pill()
+                pill.panel.orderFrontRegardless()
+                try await capture(pill.panel, "idle" + suffix)
+                pill.show(on: screen) { 0 }
+                try await capture(pill.panel, "quiet" + suffix)
                 pill.show(on: screen) {
                     0.078 + 0.069 * sin(Float(ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 5)) * 24)
                 }
                 try await capture(pill.panel, "recording" + suffix)
                 pill.transcribing()
                 try await capture(pill.panel, "transcribing" + suffix)
+                pill.pasted()
+                try await capture(pill.panel, "pasted" + suffix, delay: 360)
+                pill.hide(failure: "Copy from Recent")
+                try await capture(pill.panel, "blocked" + suffix)
+                pill.hide(failure: "Check Sotto")
+                try await capture(pill.panel, "error" + suffix)
+                pill.previewAccessibility()
+                pill.show(on: screen) { 0.1 }
+                try await capture(pill.panel, "reduced" + suffix)
                 pill.hide()
+                try await Task.sleep(for: .milliseconds(260))
+                guard !pill.panel.isVisible else { throw Problem("Idle pill is still visible.") }
             }
         } catch {
             print(error)
@@ -48,8 +63,8 @@ extension AppDelegate {
         NSApp.terminate(nil)
     }
 
-    private func capture(_ window: NSWindow?, _ name: String) async throws {
-        try await Task.sleep(for: .milliseconds(560))
+    private func capture(_ window: NSWindow?, _ name: String, delay: Int = 560) async throws {
+        try await Task.sleep(for: .milliseconds(delay))
         let content = try await SCShareableContent.currentProcess
         guard let window, let source = content.windows.first(where: { $0.windowID == window.windowNumber }) else {
             throw Problem("Missing window for \(name)")
