@@ -10,15 +10,15 @@ Keep the app in a stable location before granting permissions or enabling launch
 
 ## Tests
 
-`swift test` runs the unit tests without a microphone or model. Three additional tests run only when you opt in.
+`swift test` runs the unit tests without a microphone or model. Four additional tests run only when you opt in.
 
 After building the release app and downloading Parakeet in setup, run
 
 ```sh
-SOTTO_MODEL_DIR="$HOME/Library/Application Support/Sotto/Parakeet-v3" swift test --filter offlineReleaseEngine
+SOTTO_MODEL_DIR="$HOME/Library/Application Support/Sotto/Parakeet-v3" swift test --filter offline
 ```
 
-This sends a short speech fixture from FluidAudio’s tests through the signed helper twice, unloading between requests. Use **Verify model** in Settings to replace missing or damaged files.
+One test sends speech through the signed helper twice and unloads between requests. Another replays a human recording through the shortcut handler, audio conversion, Parakeet, a saved correction, paste and confirmation. It uses synthetic key events, a private pasteboard and an in-process Mac text editor. It never sends keys to the active app. It also checks Escape and a changed destination. Use **Verify model** in Settings to replace missing or damaged files.
 
 To test microphone routing, quit other apps using the mic and run this from a terminal with microphone access.
 
@@ -33,3 +33,10 @@ After building the app, run `SOTTO_CHECK_SOUNDS=1 swift test --filter tactilePla
 ## Screenshots
 
 Run `./scripts/build.sh --screenshots` to render the native windows with sample transcripts in `.build/screenshots/`. The preview captures only its own windows. Check the selected microphone name before sharing a screenshot.
+
+## Where to make a change
+
+- [Corrections.swift](../Sources/SottoCore/Corrections.swift) finds whole phrases and tries the fewest neighboring words that separate a changed use from every exception. It looks up to two words each way and tries the left first on ties. If the examples conflict, Save stays disabled. Untouched words keep their spelling and punctuation.
+- [CorrectionStore.swift](../Sources/Sotto/CorrectionStore.swift) saves approved rules. The example sentences stay in memory. Clearing Recent or quitting discards them. A right click on a transcript lets you copy the original or apply today’s rules.
+- [Recognizer.swift](../Sources/Sotto/Recognizer.swift) and [the helper](../Sources/SottoEngine/Main.swift) exchange a little-endian UInt32 then mono 16 kHz Float32 audio. A positive length counts bytes. Zero is setup. The reserved value UInt32.max opens the installed model offline and replies with empty text. Each reply is one line of JSON. Keep setup out of the dictation path.
+- [Pill.swift](../Sources/Sotto/Pill.swift) owns the nonactivating panel, system material and level meter. The meter stops sampling on release. The checkmark needs a positive insertion check even with sounds off.

@@ -77,14 +77,14 @@ private let audioRequest = ["launch", "08000000", "0000003f000000bf"]
         read_audio
         if [ "$attempt" = 1 ]; then
             trap '' TERM
-            exec /bin/sleep 5
+            exec /bin/sleep 10
         fi
         printf '%s\n' '{"text":"retried"}'
-        """#, timeout: 0.5) { recognizer, _ in
+        """#, timeout: 2) { recognizer, _ in
         let start = ContinuousClock.now
         let result = try await recognizer.request(helperPCM)
         #expect(result == "retried")
-        #expect(start.duration(to: .now) < .seconds(4))
+        #expect(start.duration(to: .now) < .seconds(8))
     }
 }
 

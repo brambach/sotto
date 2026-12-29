@@ -55,6 +55,8 @@ def timeout(signum, frame):
 def measure(helper, preload, audio):
     release = time.monotonic() + SECONDS
     time.sleep(0.250 if preload else SECONDS)
+    if not preload:
+        release = time.monotonic()
     with subprocess.Popen([helper, MODEL], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
         signal.alarm(120)
         try:
@@ -64,12 +66,13 @@ def measure(helper, preload, audio):
             remaining = release - time.monotonic()
             if remaining > 0:
                 time.sleep(remaining)
+                release = time.monotonic()
             cold = request(child, audio)
             cold_ms = (time.monotonic() - release) * 1000
 
             # The second recording uses the same process and resident model.
-            release = time.monotonic() + SECONDS
             time.sleep(SECONDS)
+            release = time.monotonic()
             hot = request(child, audio)
             hot_ms = (time.monotonic() - release) * 1000
             child.stdin.close()
