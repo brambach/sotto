@@ -79,47 +79,67 @@ struct MenuContent: View {
             HStack {
                 Text("Recent").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
-                if !model.history.items.isEmpty {
+                Button("Corrections") { model.teach(nil) }.buttonStyle(.plain).padding(.trailing, 6)
+                    .font(.callout).disabled(model.phase != .idle)
+                if !model.history.entries.isEmpty {
                     Button("Clear") { model.history = History() }.buttonStyle(.plain)
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if model.history.items.isEmpty {
+            if model.history.entries.isEmpty {
                 Text("Your last 10 transcripts will appear here until you quit Sotto.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        ForEach(Array(model.history.items.enumerated()), id: \.offset) { index, text in
-                            Button {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(text, forType: .string)
-                                copied = index
-                                Task {
-                                    try? await Task.sleep(for: .seconds(1))
-                                    if copied == index { copied = nil }
+                        ForEach(Array(model.history.entries.enumerated()), id: \.element.id) { index, entry in
+                            let text = entry.text
+                            HStack(spacing: 0) {
+                                Button {
+                                    copy(text)
+                                    copied = index
+                                    Task {
+                                        try? await Task.sleep(for: .seconds(1))
+                                        if copied == index { copied = nil }
+                                    }
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text(text).lineLimit(2).multilineTextAlignment(.leading).lineSpacing(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Image(systemName: copied == index ? "checkmark" : "doc.on.doc")
+                                            .foregroundStyle(.secondary)
+                                    }.padding(.horizontal, 11).frame(height: 55).contentShape(Rectangle())
                                 }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Text(text).lineLimit(2).multilineTextAlignment(.leading).lineSpacing(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Image(systemName: copied == index ? "checkmark" : "doc.on.doc")
-                                        .foregroundStyle(.secondary)
-                                }.padding(.horizontal, 11).frame(height: 55).contentShape(Rectangle())
+                                .buttonStyle(.plain).help("Copy transcript")
+                                .accessibilityAction(named: "Teach a correction") { model.teach(entry) }
+                                .contextMenu {
+                                    Button("Copy original") { copy(entry.source) }
+                                    Button("Copy with current corrections") { copy(model.corrections.apply(entry.source)) }
+                                }
+                                Button { model.teach(entry) } label: {
+                                    Image(systemName: "pencil").frame(width: 26, height: 34)
+                                }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).padding(.trailing, 6)
+                                .disabled(model.phase != .idle).help("Teach a correction")
+                                .accessibilityLabel("Teach a correction")
                             }
-                            .buttonStyle(.plain).help("Copy transcript")
                             .background(.white.opacity(hovering == index ? 0.07 : 0))
                             .onHover { hovering = $0 ? index : nil }
-                            if index < model.history.items.count - 1 { Divider().padding(.horizontal, 11) }
+                            if index < model.history.entries.count - 1 { Divider().padding(.horizontal, 11) }
                         }
                     }
                 }
-                .frame(height: min(280, CGFloat(model.history.items.count) * 56))
+                .frame(height: min(280, CGFloat(model.history.entries.count) * 56))
                 .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 13))
                 .clipShape(RoundedRectangle(cornerRadius: 13))
             }
         }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private var preferences: some View {

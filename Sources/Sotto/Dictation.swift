@@ -10,12 +10,14 @@ final class Dictation {
     enum Phase: String { case idle = "Ready", recording = "Listening", processing = "Transcribing" }
 
     var phase: Phase = .idle
-    var sounds = TactileSounds()
+    var sounds: TactileSounds
     var history = History()
+    let corrections: CorrectionStore
+    @ObservationIgnored var teach: (History.Entry?) -> Void = { _ in }
     var message: String? { didSet { updateStatus() } }
     var microphoneAllowed = false
     var microphoneUID: String? {
-        didSet { UserDefaults.standard.set(microphoneUID, forKey: "microphoneUID") }
+        didSet { defaults.set(microphoneUID, forKey: "microphoneUID") }
     }
     var accessible = false
     var listening = false
@@ -39,33 +41,35 @@ final class Dictation {
         didSet {
             keys.reset()
             keys.shortcut = shortcut
-            UserDefaults.standard.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut")
+            defaults.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut")
         }
     }
     var toggle: Bool {
         didSet {
             keys.toggle = toggle
-            UserDefaults.standard.set(toggle, forKey: "toggle")
+            defaults.set(toggle, forKey: "toggle")
         }
     }
     var timeout: IdleTimeout {
         didSet {
-            UserDefaults.standard.set(timeout.rawValue, forKey: "timeout")
+            defaults.set(timeout.rawValue, forKey: "timeout")
             scheduleUnload()
         }
     }
     var cleanup: Cleanup {
-        didSet { UserDefaults.standard.set(cleanup.rawValue, forKey: "cleanup") }
+        didSet { defaults.set(cleanup.rawValue, forKey: "cleanup") }
     }
 
     @ObservationIgnored var updateStatus: () -> Void = {}
     @ObservationIgnored var setup: () -> Void = {}
-    @ObservationIgnored private let keys = KeyListener()
-    @ObservationIgnored private let mic = Microphone()
-    @ObservationIgnored private let recognizer = Recognizer()
-    @ObservationIgnored private let paste = Paste()
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let keys: KeyListener
+    @ObservationIgnored private let mic: any Recording
+    @ObservationIgnored private let recognizer: Recognizer
+    @ObservationIgnored private let paste: Paste
+    @ObservationIgnored private let destination: () -> (any PasteDestination)?
     @ObservationIgnored private lazy var pill = Pill()
-    @ObservationIgnored private var target: Destination?
+    @ObservationIgnored private var target: (any PasteDestination)?
     @ObservationIgnored private var isTest = false
     @ObservationIgnored private var failed = false
     @ObservationIgnored private var posted = false
@@ -77,8 +81,17 @@ final class Dictation {
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var unloadTask: Task<Void, Never>?
 
-    init() {
-        let defaults = UserDefaults.standard
+    init(defaults: UserDefaults = .standard, keys: KeyListener = KeyListener(),
+         mic: any Recording = Microphone(), recognizer: Recognizer = Recognizer(),
+         paste: Paste = Paste(), destination: @escaping () -> (any PasteDestination)? = { Destination() }) {
+        self.defaults = defaults
+        self.keys = keys
+        self.mic = mic
+        self.recognizer = recognizer
+        self.paste = paste
+        self.destination = destination
+        sounds = TactileSounds(defaults: defaults)
+        corrections = CorrectionStore(defaults: defaults)
         microphoneUID = defaults.string(forKey: "microphoneUID")
         shortcut = defaults.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .globe
         toggle = defaults.bool(forKey: "toggle")
@@ -221,7 +234,7 @@ final class Dictation {
                     catch { if session == id { loaded = false } }
                 }
             }
-            target = isTest ? nil : Destination()
+            target = isTest ? nil : destination()
             pill.show(on: target?.screen) { [weak self] in self?.capture?.rms() ?? 0 }
             Task {
                 do {
@@ -282,7 +295,8 @@ final class Dictation {
         do {
             let raw = try await recognizer.request(audio).trimmingCharacters(in: .whitespacesAndNewlines)
             loaded = true
-            let (text, fallback) = await recognizer.clean(raw, mode: cleanup)
+            let (source, fallback) = await recognizer.clean(raw, mode: cleanup)
+            let text = corrections.apply(source)
             guard !text.isEmpty else {
                 failed = true
                 message = "I didn’t hear anything. Try again."
@@ -292,7 +306,7 @@ final class Dictation {
             if isTest {
                 showTestTranscript(text)
             } else {
-                history.insert(text)
+                history.insert(text, source: source)
                 let id = session
                 if let target {
                     posted = paste.insert(text, into: target) { [weak self] in

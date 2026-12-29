@@ -183,7 +183,12 @@ final class HALInput {
     deinit { stop() }
 }
 
-actor Microphone {
+protocol Recording: Actor {
+    func start(uid: String?, changed: @escaping @Sendable () -> Void) throws -> Capture
+    func stop() -> Data
+}
+
+actor Microphone: Recording {
     private var hardware: HALInput?
     private var capture: Capture?
     private var monitor: Task<Void, Never>?

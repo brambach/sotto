@@ -84,11 +84,21 @@ public struct Reply: Codable, Sendable {
 }
 
 public struct History {
-    public private(set) var items: [String] = []
+    public struct Entry: Identifiable, Sendable {
+        public let id = UUID()
+        public let source: String
+        public let text: String
+        public init(source: String, text: String) {
+            self.source = source
+            self.text = text
+        }
+    }
+    public private(set) var entries: [Entry] = []
+    public var items: [String] { entries.map(\.text) }
     public init() {}
-    public mutating func insert(_ text: String) {
+    public mutating func insert(_ text: String, source: String? = nil) {
         guard !text.isEmpty else { return }
-        items.insert(text, at: 0)
-        if items.count > 10 { items.removeLast() }
+        entries.insert(Entry(source: source ?? text, text: text), at: 0)
+        if entries.count > 10 { entries.removeLast() }
     }
 }

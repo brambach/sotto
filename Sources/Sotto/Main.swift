@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SottoCore
 
 @main
 struct Sotto {
@@ -20,10 +21,15 @@ final class SetupWindow: NSWindow {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+    #if SCREENSHOTS
+    let model = Dictation(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+    #else
     let model = Dictation()
+    #endif
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let popover = NSPopover()
     var window: NSWindow?
+    var correctionWindow: NSWindow?
     var monitoring: Any?
     private var outsideClick: Any?
     private var localClick: Any?
@@ -38,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.behavior = .transient
         popover.appearance = NSAppearance(named: .darkAqua)
         popover.delegate = self
+        model.teach = { [weak self] entry in self?.showCorrections(entry: entry) }
         model.setup = { [weak self] in self?.showSetup() }
         model.updateStatus = { [weak self] in self?.status() }
         status()
@@ -68,7 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
            !UserDefaults.standard.bool(forKey: "setupDone") || !model.ready { showSetup() }
     }
 
-    @objc func sleeping() { model.cancel() }
+    @objc func sleeping() {
+        model.cancel()
+        correctionWindow?.close()
+    }
 
     func status() {
         let symbol = model.phase == .recording ? "waveform.circle.fill" :
@@ -152,6 +162,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.contentViewController = nil
     }
 
+    func showCorrections(entry: History.Entry? = nil, draft: CorrectionDraft? = nil) {
+        dismissMenu()
+        let editor = correctionWindow ?? SetupWindow(contentRect: NSRect(x: 0, y: 0, width: 556, height: 548),
+                                                       styleMask: [.borderless], backing: .buffered, defer: false)
+        editor.isReleasedWhenClosed = false
+        editor.delegate = self
+        editor.isOpaque = false
+        editor.backgroundColor = .clear
+        editor.hasShadow = true
+        editor.isMovableByWindowBackground = true
+        editor.appearance = NSAppearance(named: .darkAqua)
+        editor.title = "Sotto corrections"
+        let lesson = draft ?? entry.map { CorrectionDraft(entries: model.history.entries, source: $0) }
+        editor.contentView = NSHostingView(rootView: CorrectionsView(model: model, draft: lesson) { [weak editor] in
+            editor?.close()
+        })
+        if correctionWindow == nil { editor.center() }
+        correctionWindow = editor
+        NSApp.activate(ignoringOtherApps: true)
+        editor.makeKeyAndOrderFront(nil)
+    }
+
     func showSetup() {
         dismissMenu()
         if !preview { model.refresh() }
@@ -187,6 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === correctionWindow {
+            correctionWindow = nil
+            return
+        }
         model.cancel()
         check?.invalidate()
         check = nil

@@ -2,6 +2,7 @@
 import AppKit
 import ScreenCaptureKit
 import SwiftUI
+import SottoCore
 
 extension AppDelegate {
     func screenshots() async {
@@ -22,13 +23,25 @@ extension AppDelegate {
             model.installed = true
             model.listening = true
             model.history.insert("Let’s move the design review to Thursday afternoon.")
-            model.history.insert("I left the keys on the kitchen counter.")
-            model.history.insert("I’ll send the revised notes before lunch.")
+            model.history.insert("I’ll call rose after lunch.")
+            model.history.insert("Call rose and bring a rose.")
             openMenu()
             try await capture(popover.contentViewController?.view.window, "menu")
             popover.contentViewController = NSHostingController(rootView: MenuContent(model: model, settings: true))
             try await capture(popover.contentViewController?.view.window, "settings")
             popover.performClose(nil)
+            let entries = model.history.entries
+            let draft = CorrectionDraft(entries: entries, source: entries.first)
+            draft.heard = "rose"
+            draft.replacement = "Rose"
+            guard draft.lesson.examples.count == 3 else { throw Problem("Missing correction examples.") }
+            draft.change(draft.lesson.examples[1], to: false)
+            guard draft.preview(model.corrections.rules) == "Call Rose and bring a rose." else {
+                throw Problem("The correction changed the wrong word.")
+            }
+            showCorrections(draft: draft)
+            try await capture(correctionWindow, "corrections")
+            correctionWindow?.close()
             var scales = Set<CGFloat>()
             for screen in NSScreen.screens where scales.insert(screen.backingScaleFactor).inserted {
                 let suffix = scales.count == 1 ? "" : "-\(Int(screen.backingScaleFactor))x"

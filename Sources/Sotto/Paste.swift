@@ -3,7 +3,15 @@ import Carbon.HIToolbox
 import SottoCore
 
 @MainActor
-struct Destination {
+protocol PasteDestination {
+    var screen: NSScreen? { get }
+    var current: Bool { get }
+    var selection: CFRange? { get }
+    func inserted(_ text: String, at start: Int) -> Bool
+}
+
+@MainActor
+struct Destination: PasteDestination {
     private let pid: pid_t
     private let element: AXUIElement?
     private let window: AXUIElement?
@@ -82,9 +90,16 @@ struct Destination {
 @MainActor
 final class Paste {
     static let eventTag: Int64 = 0x534F54544F
+    private let board: NSPasteboard
+    private let send: (CGEvent) -> Void
     private var saved: Clipboard?
     private var pending: Task<Void, Never>?
     private var feedback: Task<Void, Never>?
+
+    init(board: NSPasteboard = .general, send: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
+        self.board = board
+        self.send = send
+    }
 
     static func caretAdvanced(_ after: CFRange, from start: Int, by text: String) -> Bool {
         after.length == 0 && after.location > start && after.location - start == text.utf16.count
@@ -115,20 +130,20 @@ final class Paste {
         return 9
     }
 
-    func insert(_ text: String, into target: Destination, confirmed: (() -> Void)? = nil) -> Bool {
+    func insert(_ text: String, into target: any PasteDestination, confirmed: (() -> Void)? = nil) -> Bool {
         restore()
         let code = Self.pasteKey()
         guard target.current, let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false),
-              let backup = Clipboard(.general, replacingWith: text) else { return false }
+              let backup = Clipboard(board, replacingWith: text) else { return false }
         saved = backup
         let start = confirmed == nil ? nil : target.selection?.location
         guard target.current else { restore(); return false }
         for event in [down, up] {
             event.flags = .maskCommand
             event.setIntegerValueField(.eventSourceUserData, value: Self.eventTag)
-            event.post(tap: .cghidEventTap)
+            send(event)
         }
         if let start, let confirmed {
             feedback = Task {
