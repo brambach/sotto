@@ -69,6 +69,7 @@ final class Dictation {
     @ObservationIgnored private var isTest = false
     @ObservationIgnored private var failed = false
     @ObservationIgnored private var startup: Task<Capture, Error>?
+    @ObservationIgnored private var preparation: Task<Void, Never>?
     @ObservationIgnored private var capture: Capture?
     @ObservationIgnored private var session = UUID()
     @ObservationIgnored private var watchdog: Task<Void, Never>?
@@ -191,7 +192,6 @@ final class Dictation {
             message = nil
             failed = false
             isTest = testing && NSApp.isActive && step == 3
-            target = isTest ? nil : Destination()
             unloadTask?.cancel()
             phase = .recording
             let id = UUID()
@@ -207,6 +207,17 @@ final class Dictation {
                 }
             }
             startup = task
+            if !loaded {
+                preparation = Task {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled, session == id, phase == .recording else { return }
+                    // A failed preload gets another chance on release with the complete recording.
+                    loaded = true
+                    do { try await recognizer.prepare() }
+                    catch { if session == id { loaded = false } }
+                }
+            }
+            target = isTest ? nil : Destination()
             pill.show(on: target?.screen) { [weak self] in self?.capture?.rms() ?? 0 }
             Task {
                 do {
@@ -231,6 +242,7 @@ final class Dictation {
         case .cancel, .stop:
             guard phase == .recording else { return }
             watchdog?.cancel()
+            preparation?.cancel()
             phase = .processing
             if action == .stop { pill.transcribing() }
             Task {
@@ -243,9 +255,12 @@ final class Dictation {
                 if action == .stop, capture != nil { Task { await sounds.play(.stop) } }
                 capture = nil
                 guard action == .stop, audio.count >= 19_200 else {
+                    preparation = nil
                     finish()
                     return
                 }
+                await preparation?.value
+                preparation = nil
                 await transcribe(audio)
             }
         }

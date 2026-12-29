@@ -12,11 +12,13 @@ actor Recognizer {
     static let marker = directory.appending(path: ".installed")
     private let executable: URL
     private let modelDirectory: URL
+    private let baseTimeout: TimeInterval
 
     init(executable: URL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/SottoEngine"),
-         modelDirectory: URL = Recognizer.directory) {
+         modelDirectory: URL = Recognizer.directory, baseTimeout: TimeInterval = 15) {
         self.executable = executable
         self.modelDirectory = modelDirectory
+        self.baseTimeout = baseTimeout
     }
 
     private var process: Process?
@@ -49,15 +51,47 @@ actor Recognizer {
         output = replies.fileHandleForReading
     }
 
-    // The actor serializes requests. Only the setup screen may send a zero-length frame.
+    // A prepare frame only opens files that are already on disk. Zero is reserved for setup.
+    func prepare() throws {
+        try Task.checkCancellation()
+        _ = try exchange(count: .max, audio: nil, progress: { _ in })
+    }
+
+    private enum Transport: Error { case closed }
+
     func request(_ pcm: Data?, progress: @Sendable (Double) -> Void = { _ in }) throws -> String {
         if pcm?.isEmpty == true { throw Problem("I didn’t hear anything. Try again.") }
+        let count = UInt32(pcm?.count ?? 0)
+        for attempt in 0...1 {
+            do {
+                return try exchange(count: count, audio: pcm, progress: progress)
+            } catch Transport.closed {
+                // The helper can exit while idle or mid-request. Only replay audio, never setup or paste.
+                if pcm == nil || attempt == 1 { break }
+            }
+        }
+        throw Problem("Parakeet stopped. Try again or check the model in Settings.")
+    }
+
+    private func exchange(count: UInt32, audio: Data?, progress: @Sendable (Double) -> Void) throws -> String {
         do {
             try start()
-            guard let input, let output else { throw CocoaError(.fileReadUnknown) }
-            var count = UInt32(pcm?.count ?? 0)
-            try input.write(contentsOf: withUnsafeBytes(of: &count) { Data($0) })
-            if let pcm { try input.write(contentsOf: pcm) }
+            guard let input, let output, let child = process else { throw Transport.closed }
+            // FileHandle reads and writes block this actor. A stalled child must be stopped elsewhere.
+            let deadline = DispatchWorkItem { [weak child] in
+                guard let child, child.isRunning else { return }
+                // This process only reads local files. Even a suspended helper must close its pipes.
+                kill(child.processIdentifier, SIGKILL)
+            }
+            if count != 0 {
+                let seconds = baseTimeout + Double(audio?.count ?? 0) / 320_000
+                DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: deadline)
+            }
+            defer { deadline.cancel() }
+            do {
+                try input.write(contentsOf: withUnsafeBytes(of: count) { Data($0) })
+                if let audio { try input.write(contentsOf: audio) }
+            } catch { throw Transport.closed }
             while true {
                 if let end = buffer.firstIndex(of: 10) {
                     let line = buffer[..<end]
@@ -68,7 +102,7 @@ actor Recognizer {
                     if let text = reply.text { return text }
                 } else {
                     let data = output.availableData
-                    guard !data.isEmpty else { throw Problem("Parakeet stopped. Try again or check the model in Settings.") }
+                    guard !data.isEmpty else { throw Transport.closed }
                     buffer.append(data)
                 }
             }
