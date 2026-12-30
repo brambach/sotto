@@ -7,11 +7,13 @@ final class Pill {
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 232, height: 84),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let face = Face()
-    private var dismissal: Task<Void, Never>?
+    private var feedback = PillFeedback()
+    private var pending: Task<Void, Never>?
 
     init() {
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.animationBehavior = .none
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
@@ -23,7 +25,6 @@ final class Pill {
     }
 
     func show(on display: NSScreen? = nil, style: GlassStyle = .system, rms: @escaping @MainActor () -> Float) {
-        dismissal?.cancel()
         let screen = display ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let screen {
             let frame = screen.visibleFrame
@@ -32,62 +33,68 @@ final class Pill {
         }
         face.style = style
         face.meter.start(rms)
-        panel.orderFrontRegardless()
-        face.state = .listening
+        update(.show)
     }
 
     #if SCREENSHOTS
     func previewAccessibility() { face.accessibilityPreview = true }
+
+    func previewSlowTranscription() {
+        face.meter.stop()
+        update(.previewSlow)
+    }
     #endif
 
     func transcribing() {
         face.meter.stop()
-        face.state = .processing
+        update(.release)
     }
 
-    // A posted paste may never be acknowledged by the editor.
-    func awaitConfirmation() { dismiss(after: 480) }
-
-    func pasted() {
-        face.state = .pasted
-        dismiss(after: 520)
-    }
+    // The editor may never confirm. Dictation still plays the cue if it does.
+    func awaitConfirmation() { update(.posted) }
+    func pasted() { update(.confirmed) }
 
     func hide(failure: String? = nil) {
         face.meter.stop()
-        if let failure {
-            face.state = .error(failure)
-            if NSWorkspace.shared.isVoiceOverEnabled {
-                AccessibilityNotification.Announcement(failure).post()
-            }
-            dismiss(after: 2100)
-        } else {
-            face.state = .idle
-            dismiss(after: 160)
-        }
+        update(.hide(failure))
     }
 
-    private func dismiss(after milliseconds: Int) {
-        dismissal?.cancel()
-        dismissal = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(milliseconds))
-            guard !Task.isCancelled, let self else { return }
-            if face.state == .idle { panel.orderOut(nil) }
-            else { hide() }
+    private func update(_ event: PillFeedback.Event) {
+        let previous = feedback.timer
+        feedback.handle(event, at: .now)
+        if face.state != feedback.state {
+            face.state = feedback.state
+            if face.state == .idle {
+                panel.orderOut(nil)
+            } else {
+                panel.orderFrontRegardless()
+                if face.state != .listening, NSWorkspace.shared.isVoiceOverEnabled {
+                    AccessibilityNotification.Announcement(face.state.label).post()
+                }
+            }
+        }
+
+        guard previous !== feedback.timer else { return }
+        pending?.cancel()
+        pending = nil
+        guard let timer = feedback.timer else { return }
+        pending = Task { [weak self] in
+            try? await Task.sleep(until: timer.deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.update(.elapsed(timer))
         }
     }
 }
 
-@MainActor @Observable
-private final class Face {
+struct PillFeedback {
+    typealias Instant = ContinuousClock.Instant
+
     enum State: Equatable {
-        case idle, listening, processing, pasted, error(String)
+        case idle, listening, processing, error(String)
 
         var width: CGFloat {
             switch self {
-            case .idle, .listening: 96
-            case .processing: 64
-            case .pasted: 88
+            case .idle, .listening, .processing: 96
             case .error: 166
             }
         }
@@ -96,11 +103,81 @@ private final class Face {
             case .idle: ""
             case .listening: "Listening"
             case .processing: "Transcribing"
-            case .pasted: "Pasted"
             case .error(let message): message
             }
         }
     }
+
+    enum Event {
+        case show, release, posted, confirmed, hide(String?), elapsed(Transition)
+        #if SCREENSHOTS
+        case previewSlow
+        #endif
+    }
+
+    final class Transition {
+        let deadline: Instant
+        let next: State
+
+        init(_ next: State, at deadline: Instant) {
+            self.next = next
+            self.deadline = deadline
+        }
+    }
+
+    private(set) var state = State.idle
+    private(set) var timer: Transition?
+    private var visibleUntil: Instant?
+
+    mutating func handle(_ event: Event, at now: Instant) {
+        switch event {
+        case .show:
+            state = .listening
+            timer = nil
+        case .release:
+            guard state == .listening else { return }
+            state = .idle
+            timer = Transition(.processing, at: now + .milliseconds(500))
+        case .posted:
+            guard state == .processing || timer?.next == .processing else { return }
+            finish(at: now)
+        case .confirmed:
+            // A late confirmation can only finish a paste that's already been posted.
+            guard state == .processing, timer?.next == .idle else { return }
+            finish(at: now)
+        case .hide(let failure?):
+            state = .error(failure)
+            timer = Transition(.idle, at: now + .milliseconds(2100))
+        case .hide(nil):
+            finish(at: now)
+        case .elapsed(let fired):
+            guard fired === timer, now >= fired.deadline else { return }
+            state = fired.next
+            timer = nil
+            // Count from the actual reveal in case the main thread was busy.
+            if state == .processing { visibleUntil = now + .milliseconds(300) }
+        #if SCREENSHOTS
+        case .previewSlow:
+            state = .processing
+            visibleUntil = nil
+            timer = nil
+        #endif
+        }
+    }
+
+    private mutating func finish(at now: Instant) {
+        if state == .processing, let visibleUntil, now < visibleUntil {
+            // A reply just after the threshold shouldn't flash the dots for a frame.
+            if timer == nil { timer = Transition(.idle, at: visibleUntil) }
+        } else {
+            state = .idle
+            timer = nil
+        }
+    }
+}
+
+@MainActor @Observable
+private final class Face {
     #if SCREENSHOTS
     var accessibilityPreview = false
     #else
@@ -108,7 +185,7 @@ private final class Face {
     #endif
     var style = GlassStyle.system
     let meter = VoiceMeter()
-    var state = State.idle
+    var state = PillFeedback.State.idle
 }
 
 private struct CapsuleView: View {
@@ -128,9 +205,9 @@ private struct CapsuleView: View {
                     .frame(width: 136, height: 72)
             case .processing:
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
+                    #if !SCREENSHOTS
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !still)
-            case .pasted:
-                Label("Pasted", systemImage: "checkmark")
+                    #endif
             case .error(let message):
                 Label(message, systemImage: "exclamationmark.circle")
             }
@@ -141,10 +218,6 @@ private struct CapsuleView: View {
         .sottoGlass(face.style, in: Capsule(), opaque: opaque)
         .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         .opacity(state == .idle ? 0 : 1)
-        .scaleEffect(state == .idle && !still ? 0.94 : 1)
-        // Show the meter immediately. Animating the glass on entry can keep
-        // the hosting view laying out long after the meter has settled.
-        .animation(still || state == .listening ? nil : .easeOut(duration: state == .idle ? 0.14 : 0.18), value: state)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.label)
         .accessibilityHidden(state == .idle)

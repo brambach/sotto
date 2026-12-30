@@ -102,9 +102,13 @@ extension AppDelegate {
                 }
                 try await capture(pill.panel, "recording" + suffix)
                 pill.transcribing()
-                try await capture(pill.panel, "transcribing" + suffix)
+                pill.awaitConfirmation()
                 pill.pasted()
-                try await capture(pill.panel, "pasted" + suffix, delay: 360)
+                try await Task.sleep(for: .milliseconds(550))
+                guard !pill.panel.isVisible else { throw Problem("Fast paste showed the pill again.") }
+                pill.show(on: screen, style: model.glassStyle) { 0.1 }
+                pill.previewSlowTranscription()
+                try await capture(pill.panel, "transcribing" + suffix)
                 pill.hide(failure: "Copy from Recent")
                 try await capture(pill.panel, "blocked" + suffix)
                 pill.hide(failure: "Check Sotto")
