@@ -7,11 +7,24 @@ Hold **fn** to dictate on your Mac. Let go and Sotto pastes your words at the cu
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/recording.png">
     <img src="docs/images/redesign/after/light/system/recording.png" width="232" alt="The glass pill responds to your voice">
   </picture>
+</p>
+
+The pill disappears when you let go. If transcription takes more than half a second, three dots appear. You’ll still see a warning if something goes wrong.
+
+## Learn from edits
+
+Fix “Call rose” to “Call Rose” in your editor twice, in separate dictations. Next time Sotto writes “Call Rose” and leaves “bring a rose” alone. It checks the words right before the correction, so a spelling stays in context.
+
+A small plus appears on the menu bar waveform when Sotto learns a spelling. Click it to see the word and choose **Undo**. You can also review every learned spelling in **Corrections**. The plus appears at most once every half hour. It stays still and never shows the word in the menu bar.
+
+<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/transcribing.png">
-    <img src="docs/images/redesign/after/light/system/transcribing.png" width="232" alt="Three dots appear while Sotto transcribes">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/learning/dark/learned-menu.png">
+    <img src="docs/images/learning/light/learned-menu.png" width="360" alt="Sotto learned Rose. Undo sits beside the word above Recent.">
   </picture>
 </p>
+
+Sotto needs a Mac editor that reports the pasted text, cursor and changes through Accessibility. After a verified paste, it watches that insertion for up to ten seconds. It skips first words, rewrites and ambiguous changes. **Settings → Corrections → Learn from my edits** turns off both learning and the use of automatically learned spellings. Rules you add yourself keep working.
 
 ## Teach Sotto when a word is a name
 
@@ -24,7 +37,7 @@ If Sotto types “Call rose and bring a rose,” click the pencil in **Recent**.
   </picture>
 </p>
 
-**Copy corrected text** puts the fixed sentence on your clipboard. **Save correction** applies the rule to future dictations. You can edit or delete it in **Corrections**. The glass pill shows **Pasted** when the editor confirms the insertion.
+**Copy corrected text** puts the fixed sentence on your clipboard. **Save correction** applies the rule to future dictations. You can edit or delete it in **Corrections**. Manual corrections take priority over automatic ones.
 
 ## Install
 
@@ -90,16 +103,20 @@ Open **Settings** with Command-Comma while Sotto is active. Under **Appearance**
     <img src="docs/images/redesign/after/light/system/menu.png" width="326" alt="Recent transcripts with one-click copy">
   </picture>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/settings.png">
-    <img src="docs/images/redesign/after/light/system/settings.png" width="326" alt="Settings for the shortcut, microphone, model and text cleanup">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/learning/dark/settings.png">
+    <img src="docs/images/learning/light/settings.png" width="326" alt="Settings for the shortcut, microphone, automatic learning and excluded apps">
   </picture>
 </p>
 
 ## Privacy and paste
 
-Sotto keeps audio in memory and clears recent transcripts when you quit. Saved corrections stay in local preferences, including the short phrases you approve as context. Clearing Recent leaves those rules in place. Text cleanup runs locally and is off by default. You can remove English fillers or use Apple Intelligence for punctuation and capitalization.
+Sotto keeps audio in memory and clears recent transcripts when you quit. A single edit stays in memory for up to a day while Sotto’s running. A repeated fix saves the two spellings and one or two preceding words in local preferences. Clearing Recent also clears pending edits. Saved rules stay until you remove them, undo an applied correction or reach the limit of 100 automatic rules.
 
-Allow clipboard access when macOS asks. Sotto temporarily copies the transcript, sends Command-V and restores the previous clipboard after 750 ms unless you’ve copied something else. Other apps with clipboard access can read the temporary text. If the destination changes or Sotto detects a secure field, you can copy the transcript from **Recent**.
+Sotto skips learning and Recent in recognized secure fields, known password managers and common terminal apps. Add your own exclusions in **Settings → Corrections → Choose App**. Switching apps mid-dictation discards that take. Sotto doesn’t read Contacts, scan windows or record keystrokes.
+
+Text cleanup runs locally and is off by default. You can remove English fillers or use Apple Intelligence for punctuation and capitalization.
+
+Allow clipboard access when macOS asks. Sotto temporarily copies the transcript, sends Command-V and restores the previous clipboard after 750 ms unless you’ve copied something else. Other apps with clipboard access can read the temporary text. If a paste fails and Sotto kept the transcript, click the transcript in **Recent** to copy it. Sotto blocks paste in recognized secure fields.
 
 ## Build and run
 
@@ -108,7 +125,7 @@ To test a branch with your usual permissions, install it in the same place each 
 ```sh
 git clone https://github.com/brambach/sotto.git
 cd sotto
-git switch fix/stable-permissions
+git switch feat/self-learning
 swift test
 ./scripts/install.sh --local
 ```

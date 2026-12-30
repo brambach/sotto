@@ -17,6 +17,24 @@ extension AppDelegate {
             model.glassStyle = environment["SOTTO_GLASS"].flatMap(GlassStyle.init) ?? .system
             model.installed = false
             model.launch = false
+            if environment["SOTTO_PREVIEW"] == "pill" {
+                try await pillPreviews()
+                NSApp.terminate(nil)
+                return
+            }
+            if environment["SOTTO_PREVIEW"] == "learning" {
+                model.installed = true
+                model.access = DictationAccess(microphone: .authorized, accessibility: true, listening: true)
+                model.history.insert("Let’s move the design review to Thursday afternoon.")
+                model.history.insert("I’ll call rose after lunch.")
+                model.history.insert("Call rose and bring a rose.")
+                showSettings()
+                try await capture(settingsWindow, "settings")
+                settingsWindow?.close()
+                try await learningPreview()
+                NSApp.terminate(nil)
+                return
+            }
             showSetup()
             try await capture(window, "permissions")
             model.access.microphone = .authorized
@@ -89,42 +107,69 @@ extension AppDelegate {
             try await capture(correctionWindow, "edit")
             correctionWindow?.close()
             model.corrections.remove(rule)
-            var scales = Set<CGFloat>()
-            for screen in NSScreen.screens where scales.insert(screen.backingScaleFactor).inserted {
-                let suffix = scales.count == 1 ? "" : "-\(Int(screen.backingScaleFactor))x"
-                let pill = Pill()
-                pill.panel.orderFrontRegardless()
-                try await capture(pill.panel, "idle" + suffix)
-                pill.show(on: screen, style: model.glassStyle) { 0 }
-                try await capture(pill.panel, "quiet" + suffix)
-                pill.show(on: screen, style: model.glassStyle) {
-                    0.078 + 0.069 * sin(Float(ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 5)) * 24)
-                }
-                try await capture(pill.panel, "recording" + suffix)
-                pill.transcribing()
-                pill.awaitConfirmation()
-                pill.pasted()
-                try await Task.sleep(for: .milliseconds(550))
-                guard !pill.panel.isVisible else { throw Problem("Fast paste showed the pill again.") }
-                pill.show(on: screen, style: model.glassStyle) { 0.1 }
-                pill.previewSlowTranscription()
-                try await capture(pill.panel, "transcribing" + suffix)
-                pill.hide(failure: "Copy from Recent")
-                try await capture(pill.panel, "blocked" + suffix)
-                pill.hide(failure: "Check Sotto")
-                try await capture(pill.panel, "error" + suffix)
-                pill.previewAccessibility()
-                pill.show(on: screen, style: model.glassStyle) { 0.1 }
-                try await capture(pill.panel, "reduced" + suffix)
-                pill.hide()
-                try await Task.sleep(for: .milliseconds(260))
-                guard !pill.panel.isVisible else { throw Problem("Idle pill is still visible.") }
-            }
+            try await learningPreview()
+            try await pillPreviews()
         } catch {
             print(error)
             exit(1)
         }
         NSApp.terminate(nil)
+    }
+
+    private func pillPreviews() async throws {
+        var scales = Set<CGFloat>()
+        for screen in NSScreen.screens where scales.insert(screen.backingScaleFactor).inserted {
+            let suffix = scales.count == 1 ? "" : "-\(Int(screen.backingScaleFactor))x"
+            let pill = Pill()
+            pill.panel.orderFrontRegardless()
+            try await capture(pill.panel, "idle" + suffix)
+            pill.show(on: screen, style: model.glassStyle) { 0 }
+            try await capture(pill.panel, "quiet" + suffix)
+            pill.show(on: screen, style: model.glassStyle) {
+                0.078 + 0.069 * sin(Float(ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 5)) * 24)
+            }
+            try await capture(pill.panel, "recording" + suffix)
+            pill.transcribing()
+            pill.awaitConfirmation()
+            pill.pasted()
+            try await Task.sleep(for: .milliseconds(550))
+            guard !pill.panel.isVisible else { throw Problem("Fast paste showed the pill again.") }
+            pill.show(on: screen, style: model.glassStyle) { 0.1 }
+            pill.previewSlowTranscription()
+            try await capture(pill.panel, "transcribing" + suffix)
+            pill.hide(failure: "Copy from Recent")
+            try await capture(pill.panel, "blocked" + suffix)
+            pill.hide(failure: "Check Sotto")
+            try await capture(pill.panel, "error" + suffix)
+            pill.previewAccessibility()
+            pill.show(on: screen, style: model.glassStyle) { 0.1 }
+            try await capture(pill.panel, "reduced" + suffix)
+            pill.hide()
+            try await Task.sleep(for: .milliseconds(260))
+            guard !pill.panel.isVisible else { throw Problem("Idle pill is still visible.") }
+        }
+    }
+
+    private func learningPreview() async throws {
+        func editName() {
+            model.observeEdit(original: "Call rose and bring a rose.", edited: "Call Rose and bring a rose.", session: UUID())
+        }
+        editName()
+        guard model.learnedNotice == nil else { throw Problem("Showed a mark for a single edit.") }
+        editName()
+        guard let learned = model.learnedNotice, learned.replacement == "Rose",
+              model.corrections.apply("Call rose and bring a rose.") == "Call Rose and bring a rose." else {
+            throw Problem("Repeated edits didn’t teach Rose.")
+        }
+        try await captureStatus("status-learned")
+        openMenu()
+        try await capture(popover.contentViewController?.view.window, "learned-menu")
+        showCorrections()
+        try await capture(correctionWindow, "learned-library")
+        guard model.learnedNotice == nil else { throw Problem("The learned mark stayed on after review.") }
+        model.forget(learned)
+        guard model.corrections.apply("Call rose.") == "Call rose." else { throw Problem("Undo kept the spelling.") }
+        correctionWindow?.close()
     }
 
     // Draw only our button. The system menu bar can contain private information.

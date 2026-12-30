@@ -1,6 +1,6 @@
 # What I’d build next
 
-Sotto learns a spelling from examples you choose and starts opening Parakeet while you’re talking. The smaller glass pill confirms a paste when the editor reports that it worked.
+Sotto learns from repeated spelling fixes in your editor. You can still teach it exceptions in Recent. The recording pill disappears on release and shows progress if transcription takes more than half a second.
 
 ## Priorities
 
@@ -8,6 +8,7 @@ These are estimates for the current Swift app. Daily use comes first, then speed
 
 | Rank | Work | Daily use | Speed or accuracy | Feasibility | Contributors | Impact | Effort |
 |---|---|---:|---:|---:|---:|---|---|
+| Shipped | Learn repeated edits and let you undo a spelling | 5 | 5 | 3 | 4 | High | Medium |
 | Shipped | Learn spelling from examples and exceptions | 5 | 5 | 4 | 5 | High | Medium |
 | Shipped | Load during speech and retry a stopped helper once | 5 | 5 | 5 | 4 | High | Small |
 | Shipped | Lighter recording pill and verified paste feedback | 5 | 4 | 5 | 4 | High | Medium |

@@ -22,11 +22,12 @@ SECONDS = 3
 PRELOAD = struct.pack("<I", 0xFFFFFFFF)
 
 
-def audio_frame():
-    count = 16000 * SECONDS
-    with wave.open(str(FIXTURE), "rb") as wav:
+def audio_frame(path=FIXTURE, seconds=SECONDS, start=0):
+    count = 16000 * seconds
+    with wave.open(str(path), "rb") as wav:
         if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
             raise ValueError("Expected 16 kHz mono PCM16")
+        wav.setpos(start)
         samples = struct.unpack(f"<{count}h", wav.readframes(count))
     pcm = struct.pack(f"<{count}f", *(sample / 32768 for sample in samples))
     return struct.pack("<I", len(pcm)) + pcm
@@ -46,6 +47,37 @@ def request(child, frame):
             if isinstance(reply.get("text"), str):
                 return reply["text"]
     raise RuntimeError("Helper closed stdout before replying")
+
+
+def compare_clips(helpers):
+    # Use three seconds of speech per clip, stepping two seconds at a time.
+    # Shift the last window back if needed so it ends inside the recording.
+    windows = []
+    for path in sorted(FIXTURE.parent.rglob("*.wav")):
+        with wave.open(str(path), "rb") as wav:
+            frames = wav.getnframes()
+            for i in range(frames // 32000):
+                windows.append((path, min(i * 32000, frames - SECONDS * 16000)))
+    if len(set(windows)) != 40 or len(windows) != 40:
+        raise SystemExit(f"Expected 40 fixture windows, found {len(windows)}")
+    results = []
+    for helper in helpers.values():
+        with subprocess.Popen([helper, MODEL], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+            signal.alarm(120)
+            try:
+                results.append([request(child, audio_frame(path, start=start)) for path, start in windows])
+                child.stdin.close()
+                if child.wait():
+                    raise subprocess.CalledProcessError(child.returncode, child.args)
+            except BaseException:
+                child.kill()
+                raise
+            finally:
+                signal.alarm(0)
+    for (path, start), old, new in zip(windows, *results):
+        if not old.strip() or old != new:
+            raise SystemExit(f"{path.name} at {start / 16000:.2f}s expected {old!r}, got {new!r}")
+    print(f"Both helpers matched on {len(windows)} distinct three-second clips.")
 
 
 def timeout(signum, frame):
@@ -98,6 +130,8 @@ def main():
     parser.add_argument("--runs", type=int, default=10, help="number of alternating pairs")
     parser.add_argument("--preload-both", action="store_true",
                         help="prepare both helpers during speech when both support the preload request")
+    parser.add_argument("--compare-clips", action="store_true",
+                        help="compare 40 different clips instead of timing repeated takes")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -109,6 +143,8 @@ def main():
             parser.error(f"Expected an executable at {helper}")
 
     signal.signal(signal.SIGALRM, timeout)
+    if args.compare_clips:
+        return compare_clips(helpers)
     audio = audio_frame()
     results = {name: [] for name in helpers}
     expected = None

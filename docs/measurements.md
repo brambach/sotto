@@ -2,6 +2,51 @@
 
 I tested the release builds on one Apple M4 MacBook Pro with 16 GB of memory, macOS 26.5.2, Xcode 26.6 and Swift 6.3.3. All builds used the same local Parakeet v3 files and FluidAudio 0.18.8. These numbers describe this Mac and workload.
 
+## Automatic learning and a quieter finish
+
+I compared the signed helper from `5d9fd30` with the self-learning build on the same Mac. Each run alternated ten pairs. The helper started loading during the recording. All 40 replies matched in each run. This times the helper only. It excludes the physical shortcut, microphone, corrections, paste and receiving editor.
+
+| Release to reply | Parent median | New median | Parent p90 | New p90 |
+|---|---:|---:|---:|---:|
+| First take, run 1 | 99.2 ms | 97.6 ms | 103.7 ms | 129.2 ms |
+| Warm, run 1 | 85.3 ms | 85.6 ms | 88.0 ms | 89.0 ms |
+| First take, run 2 | 98.1 ms | 97.3 ms | 115.1 ms | 126.3 ms |
+| Warm, run 2 | 84.8 ms | 85.2 ms | 89.8 ms | 87.6 ms |
+
+Warm medians stayed within 0.4 ms. First-take p90 was higher in both runs. Each p90 comes from ten samples. The first launch of the parent also took 13.2 seconds in run 1. I couldn’t isolate the reason for those slower replies. Sotto starts watching for edits after paste confirmation. Parakeet and the helper source stayed the same.
+
+The timing test repeats one clip. I also compared 40 different three-second clips from eight local FluidAudio recordings. Adjacent clips overlap. Every pair returned identical nonempty text. A first attempt with two-second clips produced an empty reply from both helpers for the opening sample. The longer check requires speech output from both builds. It tests changes in recognition, without scoring either build against a human transcript.
+
+~~~sh
+mkdir -p .build/reference
+git archive 5d9fd30 | tar -x -C .build/reference
+(cd .build/reference && ./scripts/build.sh)
+./scripts/build.sh
+before=.build/reference/dist/Sotto.app/Contents/Helpers/SottoEngine
+after=dist/Sotto.app/Contents/Helpers/SottoEngine
+python3 scripts/benchmark.py "$before" "$after" --preload-both --runs 10
+python3 scripts/benchmark.py "$before" "$after" --compare-clips
+~~~
+
+### Recording CPU
+
+I ran the existing six-second panel benchmark, then used the same harness with the parent’s pill and appearance code. Each row shows median process CPU seconds. The range includes all the samples for that row.
+
+| Comparison | Pairs | Earlier median | New median | Earlier range | New range |
+|---|---:|---:|---:|---|---|
+| Stock script against `c707212` | 5 | 0.237 | 0.250 | 0.130 to 0.359 | 0.037 to 0.288 |
+| Parent `5d9fd30`, run 1 | 5 | 0.036 | 0.043 | 0.034 to 0.378 | 0.040 to 0.294 |
+| Parent `5d9fd30`, run 2 | 5 | 0.288 | 0.325 | 0.249 to 0.351 | 0.278 to 0.526 |
+| Parent and new panels side by side | 6 | 0.151 | 0.106 | 0.025 to 0.439 | 0.078 to 0.513 |
+
+In the last run I started both processes together and swapped their left and right positions each time. The alternating runs cost up to 0.038 extra CPU seconds in six seconds, about 0.63% of one core. The simultaneous median went the other way. The samples varied too much to establish a small difference. I didn’t measure WindowServer, GPU or battery use. The meter still samples at 30 Hz and stops immediately on release.
+
+### Learning and privacy checks
+
+All 74 tests passed with the four optional checks enabled. The speech replay used a private clipboard and editor. The Mac chose the built-in mic and captured 50,176 frames. Output stayed at 48 kHz stereo. The tests include repeated edits, conflicting spellings, undo, exclusions, the menu mark’s cooldown and a real panel ordered out on release.
+
+I also used a separate AppKit process with a sample text view and a secure field. Selecting “rose” and typing “Rose” triggered four value changes. Sotto captured the corrected insertion between an emoji prefix and a trailing sentence. A programmatic replacement with the cursor left in a different word didn’t count. The secure field refused paste, Recent and observation. I didn’t exercise a physical Globe press in a third-party editor. Accessibility can’t establish who made an edit. Editors can also omit or combine change notifications.
+
 ## Redesign at c9a0d08 compared with c707212
 
 I built the original helper in a local archive of `c707212` and alternated ten pairs with the redesigned build. Both helpers started loading the model 250 ms into the same three-second recording. All 40 transcripts matched. This measures the helper’s reply, including any unfinished loading at release. It excludes microphone capture, text cleanup and pasting.
