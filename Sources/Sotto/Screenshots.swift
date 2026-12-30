@@ -19,9 +19,10 @@ extension AppDelegate {
             model.launch = false
             showSetup()
             try await capture(window, "permissions")
-            model.microphoneAllowed = true
-            model.accessible = true
-            model.listening = true
+            model.access.microphone = .authorized
+            model.access.accessibility = true
+            try await capture(window, "shortcut-unavailable")
+            model.access.listening = true
             try await capture(window, "allowed")
             model.step = 2
             try await capture(window, "model")
@@ -60,6 +61,9 @@ extension AppDelegate {
             model.message = nil
             showSettings()
             try await capture(settingsWindow, "settings")
+            model.access = DictationAccess(microphone: .authorized)
+            try await capture(settingsWindow, "settings-permissions")
+            model.access = DictationAccess(microphone: .authorized, accessibility: true, listening: true)
             settingsWindow?.close()
             showCorrections()
             try await capture(correctionWindow, "empty-library")

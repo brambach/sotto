@@ -73,10 +73,8 @@ private actor RecordedSpeech: Recording {
         editor.board.releaseGlobally()
         defaults.removePersistentDomain(forName: suite)
     }
-    model.listening = true
     model.installed = true
-    model.accessible = true
-    model.microphoneAllowed = true
+    model.access = DictationAccess(microphone: .authorized, accessibility: true, listening: true)
     editor.board.setString("Previous copy", forType: .string)
 
     func waitFor(_ check: () -> Bool) async throws {

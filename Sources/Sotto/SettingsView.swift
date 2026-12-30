@@ -23,6 +23,12 @@ struct SettingsView: View {
                 .padding(.top, SottoDesign.gap)
             }
             Form {
+                if !model.access.ready {
+                    Section("Dictation permissions") {
+                        PermissionRows(model: model)
+                        PermissionHelp(model: model).frame(maxWidth: .infinity)
+                    }
+                }
                 Section("Dictation") {
                     shortcut
                     Picker("Activation", selection: $model.toggle) {

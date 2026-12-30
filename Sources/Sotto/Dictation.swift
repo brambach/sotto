@@ -17,12 +17,10 @@ final class Dictation {
     let corrections: CorrectionStore
     @ObservationIgnored var teach: (History.Entry?) -> Void = { _ in }
     var message: String? { didSet { updateStatus() } }
-    var microphoneAllowed = false
+    var access = DictationAccess()
     var microphoneUID: String? {
         didSet { defaults.set(microphoneUID, forKey: "microphoneUID") }
     }
-    var accessible = false
-    var listening = false
     var installed = FileManager.default.fileExists(atPath: Recognizer.marker.path)
     var downloading: Double?
     var loaded = false
@@ -109,7 +107,7 @@ final class Dictation {
         }
     }
 
-    var ready: Bool { microphoneAllowed && accessible && listening && installed }
+    var ready: Bool { access.ready && installed }
     var status: String {
         if phase != .idle { return phase.rawValue }
         if downloading != nil { return "Setting up Parakeet" }
@@ -117,15 +115,16 @@ final class Dictation {
     }
 
     func refresh() {
-        microphoneAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        accessible = AXIsProcessTrusted()
-        if accessible && microphoneAllowed {
-            listening = keys.start()
-        } else {
-            keys.stop()
-            listening = false
-        }
+        refreshPermissions()
         launch = SMAppService.mainApp.status == .enabled
+    }
+
+    func refreshPermissions() {
+        let next = DictationAccess.check(microphone: AVCaptureDevice.authorizationStatus(for: .audio),
+                                         accessibility: AXIsProcessTrusted(), start: keys.start, stop: keys.stop)
+        guard access != next else { return }
+        access = next
+        if testing && !access.ready { step = 1 }
         updateStatus()
     }
 
@@ -139,14 +138,17 @@ final class Dictation {
     }
 
     func requestAccessibility() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        if !access.accessibility {
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
         privacy("Accessibility")
     }
 
     private func privacy(_ pane: String) {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
-            NSWorkspace.shared.open(url)
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!
+        if !NSWorkspace.shared.open(url) {
+            message = "Open System Settings, then Privacy & Security → \(pane)."
         }
     }
 

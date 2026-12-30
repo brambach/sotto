@@ -36,9 +36,13 @@ final class KeyListener {
     private var pressed = false
 
     func start() -> Bool {
-        if let tap, CFMachPortIsValid(tap) {
-            if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
-            return true
+        if let tap {
+            if CFMachPortIsValid(tap) {
+                if CGEvent.tapIsEnabled(tap: tap) { return true }
+                CGEvent.tapEnable(tap: tap, enable: true)
+                if CGEvent.tapIsEnabled(tap: tap) { return true }
+            }
+            stop()
         }
         let mask = [CGEventType.flagsChanged, .keyDown, .keyUp].reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let port = CGEvent.tapCreate(
@@ -50,9 +54,11 @@ final class KeyListener {
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else { return false }
         tap = port
-        source = CFMachPortCreateRunLoopSource(nil, port, 0)
+        guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { stop(); return false }
+        self.source = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
+        guard CFMachPortIsValid(port), CGEvent.tapIsEnabled(tap: port) else { stop(); return false }
         return true
     }
 

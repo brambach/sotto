@@ -5,6 +5,9 @@ import SottoCore
 @main
 struct Sotto {
     @MainActor static func main() {
+        #if SCREENSHOTS
+        guard CommandLine.arguments.dropFirst().first == "--screenshots", CommandLine.arguments.count == 3 else { return }
+        #endif
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -17,9 +20,11 @@ struct Sotto {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     #if SCREENSHOTS
+    let preview = true
     static let previewSuite = UUID().uuidString
     let model = Dictation(defaults: UserDefaults(suiteName: previewSuite)!)
     #else
+    let preview = false
     let model = Dictation()
     #endif
     let item = NSStatusBar.system.statusItem(withLength: 34)
@@ -30,7 +35,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var outsideClick: Any?
     private var localClick: Any?
     var check: Timer?
-    var preview = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let button = item.button
@@ -46,13 +50,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.updateStatus = { [weak self] in self?.status() }
         status()
         #if SCREENSHOTS
-        if CommandLine.arguments.contains("--screenshots") {
-            preview = true
-            Task { await screenshots() }
-            return
-        }
-        #endif
+        Task { await screenshots() }
+        #else
         model.refresh()
+        if CommandLine.arguments.contains("--report-permissions") {
+            let result = "pid=\(getpid()) AXIsProcessTrusted=\(model.access.accessibility) " +
+                "microphoneAuthorized=\(model.access.microphone == .authorized) " +
+                "shortcutActive=\(model.access.listening) ready=\(model.ready)\n"
+            FileHandle.standardOutput.write(Data(result.utf8))
+        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping),
             name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping),
@@ -61,6 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             name: Notification.Name("com.apple.screenIsLocked"), object: nil)
         if !CommandLine.arguments.contains("--background"),
            !UserDefaults.standard.bool(forKey: "setupDone") || !model.ready { showSetup() }
+        #endif
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if !preview { model.refreshPermissions() }
+    }
+
+    private func watchPermissions() {
+        guard !preview, check == nil else { return }
+        check = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.refreshPermissions() }
+        }
     }
 
     @objc func sleeping() {
@@ -197,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let settings = makeWindow("Sotto Settings", width: 520, height: 624)
             settings.contentView = NSHostingView(rootView: SettingsView(model: model))
             settingsWindow = settings
+            watchPermissions()
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
@@ -225,17 +244,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             card.contentView = NSHostingView(rootView: Onboarding(model: model, close: { [weak self] in
                 self?.window?.close()
             }, finish: { [weak self] in
-                UserDefaults.standard.set(true, forKey: "setupDone")
+                if self?.preview == false { UserDefaults.standard.set(true, forKey: "setupDone") }
                 self?.window?.close()
             }))
             window = card
-            model.step = model.microphoneAllowed && model.accessible && model.listening ? (model.installed ? 3 : 2) : 1
+            model.step = model.access.ready ? (model.installed ? 3 : 2) : 1
             model.testing = true
-            if !preview {
-                check = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.model.refresh() }
-                }
-            }
+            watchPermissions()
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -247,6 +262,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func windowWillClose(_ notification: Notification) {
         guard let closing = notification.object as? NSWindow else { return }
+        defer {
+            if window == nil && settingsWindow == nil {
+                check?.invalidate()
+                check = nil
+            }
+        }
         if closing === settingsWindow {
             model.picking = false
             settingsWindow = nil
@@ -258,8 +279,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         guard closing === window else { return }
         model.cancelTest()
-        check?.invalidate()
-        check = nil
         model.testing = false
         window = nil
     }

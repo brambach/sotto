@@ -8,7 +8,6 @@ struct Onboarding: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var busy: Bool { model.downloading != nil || model.phase != .idle }
-    private var hasAccess: Bool { model.microphoneAllowed && model.accessible }
     private var testComplete: Bool { model.didTestDictation && model.phase == .idle }
     private var showSuccess: Bool { testComplete && model.message == nil }
 
@@ -31,7 +30,7 @@ struct Onboarding: View {
                     }
                 }
                 .padding(.horizontal, 32)
-                .padding(.top, 28)
+                .padding(.top, model.step == 1 ? 20 : 28)
                 .padding(.bottom, SottoDesign.inset)
                 .frame(maxWidth: .infinity)
                 .id(model.step)
@@ -51,7 +50,7 @@ struct Onboarding: View {
                 }
                 Button(primaryTitle, action: advance)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(busy || (model.step == 1 && !(hasAccess && model.listening)))
+                    .disabled(busy || (model.step == 1 && !model.access.ready))
             }
             .controlSize(.large)
             .padding(SottoDesign.inset)
@@ -140,49 +139,15 @@ struct Onboarding: View {
 
     @ViewBuilder private var permissions: some View {
         GroupBox {
-            VStack(spacing: SottoDesign.gap) {
-                permission("mic", "Microphone", "Hear you while you dictate.",
-                           model.microphoneAllowed, model.requestMic)
-                Divider().padding(.leading, 36)
-                permission("accessibility", "Accessibility", "Detect \(model.shortcut.label) and paste at the cursor.",
-                           model.accessible, model.requestAccessibility)
-            }
-            .padding(6)
+            PermissionRows(model: model).padding(6)
         }
-        if hasAccess && !model.listening {
-            Text("Quit and reopen Sotto to enable the shortcut.")
-                .font(.callout)
+        if !model.access.ready {
+            PermissionHelp(model: model)
         } else if model.message == nil {
             Text("Allow clipboard access when asked so Sotto can restore what you copied.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-        }
-    }
-
-    private func permission(_ symbol: String, _ name: String, _ reason: String, _ allowed: Bool,
-                            _ action: @escaping () -> Void) -> some View {
-        HStack(spacing: SottoDesign.gap) {
-            Image(systemName: symbol)
-                .font(.title2)
-                .foregroundStyle(.tint)
-                .frame(width: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline)
-                Text(reason).font(.callout).foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer()
-            if allowed {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.green)
-                    .accessibilityLabel("\(name) allowed")
-            } else {
-                Button("Allow", action: action)
-                    .accessibilityLabel("Allow \(name)")
-            }
         }
     }
 
