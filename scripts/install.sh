@@ -28,25 +28,38 @@ cleanup() {
 }
 
 main() {
+    local scripts='' source_dir target=/Applications/Sotto.app
+    if [[ -n "${BASH_SOURCE[0]:-}" ]]; then
+        scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+    fi
+    if (( $# )) && [[ "$1" != "--local" || $# -gt 2 || -z "$scripts" ]]; then
+        fail "Run ./scripts/install.sh --local [checkout] from a local copy of Sotto."
+    fi
     check_requirements
-    local target=/Applications/Sotto.app
     stage=''
-    work=$(mktemp -d "${TMPDIR:-/tmp}/sotto.XXXXXXXX")
+    work=''
     trap cleanup EXIT
-    echo "Downloading Sotto from GitHub…"
-    git clone --quiet --depth 1 --branch main https://github.com/brambach/sotto.git "$work/source"
-    cd "$work/source"
-    echo "Building Sotto. The first build downloads Swift packages."
-    ./scripts/build.sh
+    if [[ "${1:-}" == "--local" ]]; then
+        source_dir=$(cd -- "${2:-$scripts/..}" && pwd -P)
+    else
+        work=$(mktemp -d "${TMPDIR:-/tmp}/sotto.XXXXXXXX")
+        echo "Downloading Sotto from GitHub…"
+        git clone --quiet --depth 1 --branch main https://github.com/brambach/sotto.git "$work/source"
+        source_dir="$work/source"
+        scripts="${scripts:-$source_dir/scripts}"
+    fi
+    [[ -f "$scripts/signing.sh" ]] || fail "These scripts predate stable signing. Use ./scripts/install.sh --local from a checkout with signing.sh."
+    echo "Building Sotto from $source_dir"
+    "$scripts/build.sh" --source "$source_dir"
 
     # Keep the current app running until its replacement passes verification.
     stage=$(mktemp -d /Applications/.sotto.XXXXXXXX)
-    ditto dist/Sotto.app "$stage/Sotto.app"
+    ditto "$source_dir/dist/Sotto.app" "$stage/Sotto.app"
     codesign --verify --deep --strict "$stage/Sotto.app"
-    swift scripts/Install.swift "$stage/Sotto.app" "$target"
-    open "$target" || fail "Installed. Open $target from Finder."
-    echo "Sotto is in your menu bar. Follow setup to allow access and download Parakeet."
+    swift "$scripts/Install.swift" "$stage/Sotto.app" "$target"
+    open -n "$target" || fail "Installed. Open $target from Finder."
+    echo "Opened $target. If setup appears, follow the steps in Sotto."
 }
 
 # Read the whole script before starting a piped installation.
-main </dev/null
+main "$@" </dev/null

@@ -38,7 +38,7 @@ For the published version on macOS 26, run this in Terminal to install or update
 curl -fsSL https://raw.githubusercontent.com/brambach/sotto/main/scripts/install.sh | bash
 ```
 
-To try the changes on this branch, use [Build and run](#build-and-run). The [installer](scripts/install.sh) builds the latest `main` in a temporary folder, verifies the signature and opens `/Applications/Sotto.app`. An update quits the running copy, so finish any dictation first.
+To try this branch, run `./scripts/install.sh --local` in your checkout. It builds the files on disk, verifies the signature and opens `/Applications/Sotto.app`. Finish any dictation first. An update quits the installed copy and clears Recent. Without `--local`, the installer downloads `main`.
 
 ### Install with your AI agent (Grok Bot, Claude Code, Codex)
 
@@ -74,6 +74,8 @@ The setup window walks you through three steps in about 30 seconds, plus time fo
 
 If **fn** opens the emoji picker, set the Globe key to **Do Nothing** in System Settings → Keyboard, or pick another shortcut in Sotto.
 
+If Accessibility already shows Sotto as enabled, macOS may have approved an older build. In Sotto’s setup or Settings, click **Show This Copy in Finder**. Remove the old entry from Accessibility, drag in this copy and turn it on. Sotto checks again while the window’s open. [How to keep permissions between builds](docs/development.md#signing)
+
 ## From the menu bar
 
 Click the waveform to see your last ten transcripts, then click one to copy it. Open Settings to change the mic, enable **Hold or toggle**, adjust when the model unloads or launch Sotto at login. Press **Esc** to cancel a recording.
@@ -101,18 +103,17 @@ Allow clipboard access when macOS asks. Sotto temporarily copies the transcript,
 
 ## Build and run
 
-To work on Sotto or try it without installing into `/Applications`, build from source.
+To test a branch with your usual permissions, install it in the same place each time.
 
 ```sh
 git clone https://github.com/brambach/sotto.git
 cd sotto
-git switch feat/apple-redesign
+git switch fix/stable-permissions
 swift test
-./scripts/build.sh
-open dist/Sotto.app
+./scripts/install.sh --local
 ```
 
-The script uses a local Apple Development certificate if it finds one. Otherwise it signs the app ad hoc. You don’t need a paid developer account. [Signing and development notes](docs/development.md)
+For a build you can inspect without replacing the installed app, run `./scripts/build.sh`. It writes `dist/Sotto.app`. The script uses a local Apple Development certificate if available. Ad hoc builds work without a developer account, but macOS can ask again after a rebuild. [Signing and development notes](docs/development.md)
 
 ## Contributing
 

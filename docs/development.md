@@ -4,13 +4,54 @@ Run the [build commands](../README.md#build-and-run) from a fresh clone. The rel
 
 ## Signing
 
-`./scripts/build.sh` signs the helper and app with the first available Apple Development identity. Set `SIGN_IDENTITY` to a certificate name or fingerprint to pick one, or run `SIGN_IDENTITY=- ./scripts/build.sh` to force ad hoc signing. The build is for local use and isn’t notarized.
+Run `./scripts/install.sh --local` to build this checkout, including uncommitted changes. To try a branch that predates this installer, run `./scripts/install.sh --local /path/to/other/checkout` from here. This uses the current scripts with the other checkout’s sources and resources. Its own old scripts still use their original settings.
 
-Keep the app in a stable location before granting permissions or enabling launch at login. macOS may ask you to grant permissions again after an ad hoc rebuild.
+Without arguments, this checkout’s installer builds the latest public `main` in a temporary directory. A script piped to Bash has to get its build scripts from `main` too. Until `main` includes these changes, use this checkout for stable signing.
+
+The release app, local installer and screenshot preview use one bundle ID and signing identity. The default ID is `org.sottoapp.Sotto` from [Info.plist](../Resources/Info.plist). The build signs SottoEngine first, then the app. It uses the only Apple Development certificate available, asks you to choose if there are several and warns before signing ad hoc if there’s none. Local builds aren’t notarized.
+
+To keep an existing installation’s permissions and saved corrections, check its ID and signer before your first build.
+
+```sh
+codesign -dvv -r- /Applications/Sotto.app
+security find-identity -v -p codesigning
+```
+
+For a one-off build, set `SOTTO_BUNDLE_ID` and `SIGN_IDENTITY` in the environment. The latter accepts a certificate name, its fingerprint or `-` for ad hoc signing. For every checkout on this Mac, create `~/.config/sotto/build.plist` once. Use the installed ID and the matching fingerprint from the commands above.
+
+```sh
+config="$HOME/.config/sotto/build.plist"
+mkdir -p "$(dirname "$config")"
+plutil -create xml1 "$config"
+plutil -insert BundleIdentifier -string "$(plutil -extract CFBundleIdentifier raw /Applications/Sotto.app/Contents/Info.plist)" "$config"
+plutil -insert SigningIdentity -string 'YOUR_CERTIFICATE_FINGERPRINT' "$config"
+```
+
+Environment variables take priority over the file. The build prints the choices and fails if a pinned certificate is unavailable. Keep the private key in Keychain. A certificate renewal may require updating the fingerprint.
+
+### What macOS checks
+
+macOS remembers a signed app by its [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). Sotto’s Apple Development builds include the bundle ID, certificate name and Apple signing chain in that rule. Changing just the bundle ID can leave an enabled entry named Sotto that belongs to another build. A reset for the new ID can’t transfer the old permission. The helper gets audio over a pipe. Only Sotto opens the mic, handles shortcuts and pastes.
+
+Keep using `/Applications/Sotto.app` so you can tell which copy you’re launching. The installer checks the ID and tests each signed app against the other’s requirement before quitting Sotto and swapping the bundles. If you intend to change identities, quit Sotto and move the previous app aside first. Expect to grant access again. Two ad hoc builds can replace each other, but their signatures can change with the code.
+
+Sotto needs Microphone and Accessibility. Its [active keyboard tap](https://developer.apple.com/videos/play/wwdc2019/701/?time=2132) consumes shortcuts. Input Monitoring alone only permits listening. Sotto checks Accessibility with `AXIsProcessTrusted()`, checks the microphone separately and verifies that the tap started. Setup and Settings retry while open. If a switch already looks right, follow the instructions for that copy in [First dictation](../README.md#first-dictation).
+
+To check a fresh launch, quit Sotto first. These commands open the installed app and write its process ID, permissions, shortcut status and readiness to a temporary file. The app stays open.
+
+```sh
+report=$(mktemp)
+open -n --stdout "$report" /Applications/Sotto.app --args --report-permissions
+echo "$report"
+```
+
+Once Sotto appears in the menu bar, run `cat "$report"`.
 
 ## Tests
 
 `swift test` runs the unit tests without a microphone or model. Four additional tests run only when you opt in.
+
+After a release build, run `./scripts/test-install.sh` to test incompatible IDs, signatures and minimum macOS versions on temporary copies. The signer test needs a certificate-signed build.
 
 After building the release app and downloading Parakeet in setup, run
 
@@ -34,7 +75,7 @@ After building the app, run `SOTTO_CHECK_SOUNDS=1 swift test --filter tactilePla
 
 Run `./scripts/build.sh --screenshots` for a single preview or `./scripts/build.sh --screenshots --matrix` for both appearances and all four styles. The second command writes to `.build/screenshots/{light,dark}/{system,clear,tinted,dark}/`. Keep Sotto in front during each capture. The preview checks window focus, transparent corners, the menu anchor, the sample correction and dismissal of the recording panel.
 
-The preview has its own bundle ID and preferences. It uses a sample microphone name, synthetic meter levels and sample transcripts. ScreenCaptureKit captures individual windows from the preview process. AppKit draws the status button alone. To check one variant, run `SOTTO_SCHEME=dark SOTTO_GLASS=clear ./scripts/build.sh --screenshots`.
+The preview uses the same signature and a temporary preferences suite. It runs only in screenshot mode, skips the real keyboard tap and uses a sample microphone name, synthetic meter levels and sample transcripts. ScreenCaptureKit captures individual windows from the preview process. AppKit draws the status button alone. To check one variant, run `SOTTO_SCHEME=dark SOTTO_GLASS=clear ./scripts/build.sh --screenshots`.
 
 See the [screenshot gallery](images/redesign/) for the original and redesigned windows.
 
