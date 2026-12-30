@@ -3,8 +3,14 @@
 Hold **fn** to dictate on your Mac. Let go and Sotto pastes your words at the cursor.
 
 <p align="center">
-  <img src="docs/images/recording.png" width="232" alt="The glass pill responds to your voice">
-  <img src="docs/images/transcribing.png" width="232" alt="Three dots appear while Sotto transcribes">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/recording.png">
+    <img src="docs/images/redesign/after/light/system/recording.png" width="232" alt="The glass pill responds to your voice">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/transcribing.png">
+    <img src="docs/images/redesign/after/light/system/transcribing.png" width="232" alt="Three dots appear while Sotto transcribes">
+  </picture>
 </p>
 
 ## Teach Sotto when a word is a name
@@ -12,16 +18,21 @@ Hold **fn** to dictate on your Mac. Let go and Sotto pastes your words at the cu
 If Sotto types “Call rose and bring a rose,” click the pencil in **Recent**. Select “rose” and enter “Rose” under **Write instead**. Uncheck the flower. Sotto shows you the rule before it saves anything. Next time it’ll write **Call Rose and bring a rose.**
 
 <p align="center">
-  <img src="docs/images/corrections.png" width="472" alt="Two examples change to Rose after call. The flower stays lowercase.">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/corrections.png">
+    <img src="docs/images/redesign/after/light/system/corrections.png" width="472" alt="Two examples change to Rose after call. The flower stays lowercase.">
+  </picture>
 </p>
 
 **Copy corrected text** puts the fixed sentence on your clipboard. **Save correction** applies the rule to future dictations. You can edit or delete it in **Corrections**. The glass pill shows **Pasted** when the editor confirms the insertion.
 
 ## Install
 
-You’ll need an Apple silicon Mac running **macOS 26 or later** and Xcode 26 or later with Swift 6.2 or newer. Open Xcode once before installing.
+This branch targets Apple silicon with **macOS 15.4 or later**. Liquid Glass and Apple Intelligence cleanup require macOS 26. On Sequoia, Sotto uses standard Mac materials and you can still remove fillers.
 
-Run this in Terminal to install or update Sotto.
+Building from source requires macOS 15.6 or later and a [compatible Xcode 26 or newer](https://developer.apple.com/xcode/system-requirements) with Swift 6.2 or newer. Open Xcode once before building.
+
+For the published version on macOS 26, run this in Terminal to install or update Sotto.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/brambach/sotto/main/scripts/install.sh | bash
@@ -44,18 +55,21 @@ Leave the macOS permission prompts to me.
 
 - **Offline dictation.** NVIDIA Parakeet TDT v3 runs on the Apple Neural Engine and CPU through Core ML and [FluidAudio](https://github.com/FluidInference/FluidAudio). Once the model downloads, dictation works offline. No account, cloud transcription or telemetry.
 - **Small footprint.** Sotto starts loading Parakeet in a separate process while you talk and unloads it after five minutes of inactivity by default. See the [timing and memory measurements](docs/measurements.md).
-- **Bluetooth audio.** Auto picks a wired or USB mic first, then the built-in mic. AirPods Max stayed at 48 kHz stereo in testing with both inputs. You can choose a different mic in Settings.
+- **Bluetooth audio.** Automatic picks a wired or USB mic first, then the built-in mic. AirPods Max stayed at 48 kHz stereo in testing with both inputs. You can choose a different mic in Settings.
 
 ## First dictation
 
-The glass setup window walks you through three steps in about 30 seconds, plus time for the 483 MB download and the first Core ML load.
+The setup window walks you through three steps in about 30 seconds, plus time for the 483 MB download and the first Core ML load.
 
 1. Grant **Microphone** and **Accessibility** access. Sotto uses Accessibility for the global shortcut and Paste.
-2. Click **Download model** to install Parakeet. Sotto verifies each file against a pinned SHA-256 digest.
+2. Click **Download Model** to install Parakeet. Sotto verifies each file against a pinned SHA-256 digest.
 3. Hold **fn** in the test box, say a sentence and release. Click **Done** and try it in another app.
 
 <p align="center">
-  <img src="docs/images/onboarding.png" width="420" alt="Sotto setup with Microphone and Accessibility permissions">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/permissions.png">
+    <img src="docs/images/redesign/after/light/system/permissions.png" width="420" alt="Sotto setup with Microphone and Accessibility permissions">
+  </picture>
 </p>
 
 If **fn** opens the emoji picker, set the Globe key to **Do Nothing** in System Settings → Keyboard, or pick another shortcut in Sotto.
@@ -64,11 +78,19 @@ If **fn** opens the emoji picker, set the Globe key to **Do Nothing** in System 
 
 Click the waveform to see your last ten transcripts, then click one to copy it. Open Settings to change the mic, enable **Hold or toggle**, adjust when the model unloads or launch Sotto at login. Press **Esc** to cancel a recording.
 
-**Tactile sounds** are on by default. A soft thock marks the start and end of recording. A double tap follows a paste when Sotto can verify that the cursor advanced. Adjust the volume in Settings or turn sounds off.
+Open **Settings** with Command-Comma while Sotto is active. Under **Appearance**, choose Automatic, Clear, Tinted, or Dark for the recording indicator and glass accents. [Compare the four styles in light and dark mode.](docs/images/redesign/)
+
+**Tactile sounds** are on by default. A short tap marks the start and end of recording. A double tap follows a paste when Sotto can verify that the cursor advanced. Adjust the volume in Settings or turn sounds off.
 
 <p align="center">
-  <img src="docs/images/menu.png" width="326" alt="Recent transcripts with one-click copy">
-  <img src="docs/images/settings.png" width="326" alt="Settings for the shortcut, microphone, model and text cleanup">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/menu.png">
+    <img src="docs/images/redesign/after/light/system/menu.png" width="326" alt="Recent transcripts with one-click copy">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redesign/after/dark/system/settings.png">
+    <img src="docs/images/redesign/after/light/system/settings.png" width="326" alt="Settings for the shortcut, microphone, model and text cleanup">
+  </picture>
 </p>
 
 ## Privacy and paste
@@ -84,7 +106,7 @@ To work on Sotto or try it without installing into `/Applications`, build from s
 ```sh
 git clone https://github.com/brambach/sotto.git
 cd sotto
-git switch feat/aha-features
+git switch feat/apple-redesign
 swift test
 ./scripts/build.sh
 open dist/Sotto.app
