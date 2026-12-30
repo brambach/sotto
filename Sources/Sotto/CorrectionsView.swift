@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import SwiftUI
 import SottoCore
@@ -8,82 +9,104 @@ struct CorrectionsView: View {
     let close: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 26)
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                if draft != nil {
-                    Button { draft = nil } label: { Image(systemName: "chevron.left").frame(width: 24, height: 24) }
-                        .help("All corrections").accessibilityLabel("All corrections")
-                } else { Emblem() }
-                Text(draft == nil ? "Corrections" : draft?.original == nil ? "Teach Sotto" : "Edit correction")
-                    .font(.system(size: 19, weight: .semibold))
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                        .frame(width: 25, height: 25).background(.white.opacity(0.1), in: Circle())
-                }.keyboardShortcut(.cancelAction).accessibilityLabel("Close")
-            }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: SottoDesign.gap) {
             if let draft {
+                HStack(spacing: 10) {
+                    Button { self.draft = nil } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 30, height: 30)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .sottoGlass(model.glassStyle, in: Circle())
+                    .keyboardShortcut("[")
+                    .help("All corrections")
+                    .accessibilityLabel("All corrections")
+
+                    Text(draft.original == nil ? "Teach Sotto" : "Edit correction")
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 LessonView(draft: draft, store: model.corrections, edit: { rule in
                     self.draft = CorrectionDraft(entries: model.history.entries, source: draft.source, rule: rule)
                 }, done: { self.draft = nil })
                 .id(draft.id)
-            } else { library }
+            } else {
+                library
+            }
         }
-        .padding(24)
-        .frame(width: 556, height: 548, alignment: .topLeading)
-        .background(.black.opacity(0.33), in: shape)
-        .glassEffect(.regular.tint(.black.opacity(0.45)), in: shape)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.5))
-        .environment(\.colorScheme, .dark)
+        .padding(SottoDesign.inset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onExitCommand(perform: close)
         .onChange(of: model.history.entries.isEmpty) { if model.history.entries.isEmpty { close() } }
     }
 
-    private var library: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Teach Sotto how to spell a name and when to leave it alone. Use the pencil in Recent to start with your own words.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if model.corrections.rules.isEmpty {
-                Spacer()
-                VStack(spacing: 10) {
-                    Text("“Call rose and bring a rose.”").font(.title3).foregroundStyle(.secondary)
-                    Image(systemName: "arrow.down").foregroundStyle(.tertiary)
-                    Text("“Call \(Text("Rose").bold()) and bring a rose.”").font(.title3)
-                }.frame(maxWidth: .infinity)
-                Spacer()
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.corrections.rules) { rule in
-                            Button {
-                                draft = CorrectionDraft(entries: model.history.entries, rule: rule)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack {
-                                            Text(rule.heard).foregroundStyle(.secondary)
-                                            Image(systemName: "arrow.right").imageScale(.small).foregroundStyle(.secondary)
-                                            Text(rule.replacement).fontWeight(.medium)
-                                        }
-                                        Text(scope(rule)).foregroundStyle(.secondary).font(.callout)
-                                    }.lineLimit(1)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                                }.padding(13).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            Divider().padding(.horizontal, 13)
+    @ViewBuilder private var library: some View {
+        if model.corrections.rules.isEmpty {
+            VStack(spacing: SottoDesign.gap) {
+                Image(systemName: "textformat")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Call \(Text("Rose").bold()) and bring a rose.")
+                    .font(.title2)
+                Text("Teach Sotto which “rose” is a name. Add a correction here or click the pencil in Recent to start with a dictation.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 340)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Text("Choose a correction to edit it, or click the pencil in Recent to start with a dictation.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List(model.corrections.rules) { rule in
+                Button {
+                    draft = CorrectionDraft(entries: model.history.entries, rule: rule)
+                } label: {
+                    HStack(spacing: SottoDesign.gap) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(rule.heard).foregroundStyle(.secondary)
+                                Image(systemName: "arrow.right").imageScale(.small).foregroundStyle(.secondary)
+                                Text(rule.replacement).fontWeight(.semibold)
+                            }
+                            Text(scope(rule)).font(.callout).foregroundStyle(.secondary)
                         }
+                        .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.forward").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     }
-                }.background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Change “\(rule.heard)” to “\(rule.replacement)”. \(scope(rule))")
+                .accessibilityHint("Edit this correction")
             }
-            HStack {
-                Text("Saved on this Mac").font(.callout).foregroundStyle(.secondary)
-                Spacer()
-                Button("Add correction") { draft = CorrectionDraft(entries: model.history.entries) }
-                    .buttonStyle(.glass).keyboardShortcut("n")
-            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .correctionGroup()
         }
+        HStack {
+            Text("Saved on this Mac").font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Button("Add correction", systemImage: "plus") {
+                draft = CorrectionDraft(entries: model.history.entries)
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut("n")
+        }
+    }
+}
+
+private extension View {
+    func correctionGroup() -> some View {
+        let shape = RoundedRectangle(cornerRadius: SottoDesign.radius, style: .continuous)
+        return background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.separator, lineWidth: 0.5).allowsHitTesting(false))
     }
 }
 
@@ -102,75 +125,111 @@ private struct LessonView: View {
     @State private var copied = false
     @State private var deleting = false
     @FocusState private var writing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let problem = draft.problem(store.rules)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: SottoDesign.gap) {
             if let source = draft.source {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Select a word or phrase").font(.callout).foregroundStyle(.secondary)
+                    Text("Select a word or phrase").font(.headline)
                     SelectableTranscript(text: source.source) { selection in
                         draft.heard = selection
                         writing = true
                     }
-                    .frame(height: 48).padding(9)
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
+                    .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 9)
+                    .correctionGroup()
                 }
             }
-            HStack(spacing: 12) {
-                field("Sotto heard", "rose", $draft.heard)
-                Image(systemName: "arrow.right").foregroundStyle(.secondary).padding(.top, 21)
-                field("Write instead", "Rose", $draft.replacement).focused($writing)
+            HStack(alignment: .bottom, spacing: SottoDesign.gap) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Sotto heard").font(.headline)
+                    TextField("rose", text: $draft.heard).accessibilityLabel("Sotto heard")
+                }
+                Image(systemName: "arrow.right").frame(height: 24)
+                    .foregroundStyle(.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Write instead").font(.headline)
+                    TextField("Rose", text: $draft.replacement).accessibilityLabel("Write instead").focused($writing)
+                }
             }
-            if draft.lesson.examples.isEmpty {
-                Text("Matching words from your last ten dictations will appear here. You can also type a sentence to keep unchanged.")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-            } else {
-                examples
-            }
-            HStack(spacing: 8) {
-                TextField("Add a use to leave alone, like “bring a rose”", text: $example)
-                    .textFieldStyle(.plain).onSubmit(addExample)
-                    .onChange(of: example) { invalidExample = false }
-                Button("Keep", action: addExample).disabled(example.isEmpty || draft.heard.isEmpty)
-            }
-            .padding(.horizontal, 11).frame(height: 36)
-            .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
-            if invalidExample {
-                Text("Include the exact phrase Sotto heard.").foregroundStyle(.orange).font(.callout)
-            }
+            .textFieldStyle(.roundedBorder)
+            examples
+            exception
             Divider()
-            ScrollView {
-                HStack {
-                    Text(problem ?? draft.candidate.map(scope) ?? "")
-                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                    if let saved = store.rules.first(where: { $0.id != draft.id && $0.heard == Correction.normalize(draft.heard) }) {
-                        Button("Edit saved rule") { edit(saved) }
-                    }
-                }
-            }.frame(height: 38)
+            summary(problem)
+            actions(problem)
+        }
+    }
+
+    private var examples: some View {
+        let count = draft.lesson.examples.count
+        let selected = count - draft.unchanged.count
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                if let rule = draft.original {
-                    Button("Delete", role: .destructive) { deleting = true }
-                        .confirmationDialog("Delete this correction?", isPresented: $deleting) {
-                            Button("Delete correction", role: .destructive) { store.remove(rule); done() }
-                        }
-                }
+                Text("Choose which uses to change").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if let text = draft.preview(store.rules), text != draft.source?.text {
-                    Button(copied ? "Copied" : "Copy corrected text") {
-                        NSPasteboard.general.clearContents()
-                        copied = NSPasteboard.general.setString(text, forType: .string)
-                    }.help(text).onChange(of: text) { copied = false }
+                if count > 0 {
+                    Text("\(selected) of \(count)")
+                        .monospacedDigit()
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.numericText(value: Double(selected)))
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: selected)
+                        .accessibilityLabel("\(selected) of \(count) selected")
                 }
-                Button("Save correction") {
-                    if let rule = draft.candidate, problem == nil { store.save(rule); done() }
+            }
+            if count == 0 {
+                Text("Matches from your last ten dictations will appear here.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .correctionGroup()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(draft.lesson.examples) { row in
+                            let checked = !draft.unchanged.contains(row.id)
+                            let word = checked && !draft.replacement.isEmpty ? draft.replacement : row.match
+                            let match = Text(word).bold().foregroundStyle(Color.primary)
+                            Toggle(isOn: Binding(get: { checked }, set: { draft.change(row, to: $0) })) {
+                                Text("\(row.leading)\(match)\(row.trailing)")
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .toggleStyle(.checkbox)
+                            .padding(.vertical, 7)
+                            .accessibilityLabel("Word \(row.id.position + 1), “\(row.match)”. \(row.leading)\(word)\(row.trailing)")
+                        }
+                    }
+                    .padding(.horizontal, SottoDesign.gap)
+                    .padding(.vertical, 5)
                 }
-                .keyboardShortcut("s").buttonStyle(.glassProminent).tint(.white)
-                .foregroundStyle(problem == nil ? Color.black : Color.secondary)
-                .disabled(problem != nil)
-            }.buttonStyle(.glass).controlSize(.large)
+                .scrollBounceBehavior(.basedOnSize)
+                .correctionGroup()
+            }
+        }
+    }
+
+    private var exception: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Example to leave unchanged, like “bring a rose”", text: $example)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Example to leave unchanged")
+                    .onSubmit(addExample)
+                    .onChange(of: example) { invalidExample = false }
+                Button("Keep", action: addExample)
+                    .disabled(example.isEmpty || draft.heard.isEmpty)
+            }
+            if invalidExample {
+                Label("Include the exact phrase Sotto heard.", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .onAppear { AccessibilityNotification.Announcement("Include the exact phrase Sotto heard.").post() }
+            }
         }
     }
 
@@ -180,35 +239,55 @@ private struct LessonView: View {
         else { invalidExample = true }
     }
 
-    private func field(_ title: String, _ placeholder: String, _ text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.callout).foregroundStyle(.secondary)
-            TextField(placeholder, text: text).textFieldStyle(.plain).accessibilityLabel(title)
-                .padding(.horizontal, 12).frame(height: 36)
-                .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
+    private func summary(_ problem: String?) -> some View {
+        HStack(spacing: 8) {
+            if problem != nil && !draft.heard.isEmpty && !draft.replacement.isEmpty {
+                Image(systemName: "exclamationmark.triangle").accessibilityLabel("Can’t save correction")
+            }
+            ScrollView {
+                Text(problem ?? draft.candidate.map(scope) ?? "")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: 38)
+            if let saved = store.rules.first(where: { $0.id != draft.id && $0.heard == Correction.normalize(draft.heard) }) {
+                Button("Edit saved rule") { edit(saved) }
+            }
         }
     }
 
-    private var examples: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("Check the uses to change")
-                Spacer()
-                Text("\(draft.lesson.examples.count - draft.unchanged.count) of \(draft.lesson.examples.count)")
-                    .monospacedDigit()
-            }.font(.callout).foregroundStyle(.secondary)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 9) {
-                    ForEach(draft.lesson.examples) { row in
-                        let checked = !draft.unchanged.contains(row.id)
-                        let word = checked && !draft.replacement.isEmpty ? draft.replacement : row.match
-                        Toggle(isOn: Binding(get: { checked }, set: { draft.change(row, to: $0) })) {
-                            Text("\(row.leading)\(Text(word).bold().foregroundColor(checked ? .white : .secondary))\(row.trailing)")
-                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }.toggleStyle(.checkbox)
+    private func actions(_ problem: String?) -> some View {
+        HStack {
+            if let rule = draft.original {
+                Button("Delete", role: .destructive) { deleting = true }
+                    .confirmationDialog("Delete this correction?", isPresented: $deleting) {
+                        Button("Delete correction", role: .destructive) {
+                            store.remove(rule)
+                            done()
+                        }
                     }
-                }.padding(.vertical, 2)
             }
+            Spacer()
+            if let text = draft.preview(store.rules), text != draft.source?.text {
+                Button(copied ? "Copied" : "Copy corrected text", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(text, forType: .string)
+                    if copied { AccessibilityNotification.Announcement("Copied").post() }
+                }
+                .help(text)
+                .onChange(of: text) { copied = false }
+            }
+            Button("Save correction") {
+                if let rule = draft.candidate, problem == nil {
+                    store.save(rule)
+                    done()
+                }
+            }
+            .keyboardShortcut("s")
+            .buttonStyle(.borderedProminent)
+            .disabled(problem != nil)
         }
     }
 }
@@ -224,15 +303,19 @@ private struct SelectableTranscript: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.documentView = view
         view.isRichText = false
         view.isContinuousSpellCheckingEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isGrammarCheckingEnabled = false
         view.string = text
-        view.font = .systemFont(ofSize: 14)
+        view.font = .preferredFont(forTextStyle: .body, options: [:])
         view.textColor = .labelColor
         view.isEditable = false
+        view.isSelectable = true
+        view.setAccessibilityLabel("Original dictation")
+        view.setAccessibilityHelp("Select a word or phrase and press Return to use it as the text Sotto heard.")
         view.drawsBackground = false
         view.select = select
         scroll.drawsBackground = false

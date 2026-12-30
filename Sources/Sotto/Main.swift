@@ -14,23 +14,19 @@ struct Sotto {
     }
 }
 
-final class SetupWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     #if SCREENSHOTS
-    let model = Dictation(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+    static let previewSuite = UUID().uuidString
+    let model = Dictation(defaults: UserDefaults(suiteName: previewSuite)!)
     #else
     let model = Dictation()
     #endif
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let item = NSStatusBar.system.statusItem(withLength: 34)
     let popover = NSPopover()
     var window: NSWindow?
     var correctionWindow: NSWindow?
-    var monitoring: Any?
+    var settingsWindow: NSWindow?
     private var outsideClick: Any?
     private var localClick: Any?
     var check: Timer?
@@ -42,10 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button?.target = self
         button?.action = #selector(openMenu)
         popover.behavior = .transient
-        popover.appearance = NSAppearance(named: .darkAqua)
+        installCommands()
         popover.delegate = self
         model.teach = { [weak self] entry in self?.showCorrections(entry: entry) }
         model.setup = { [weak self] in self?.showSetup() }
+        model.setupIsKey = { [weak self] in self?.window?.isKeyWindow == true }
         model.updateStatus = { [weak self] in self?.status() }
         status()
         #if SCREENSHOTS
@@ -56,15 +53,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         #endif
         model.refresh()
-        monitoring = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let model = self?.model, model.picking else { return event }
-            if event.keyCode == 53 { model.picking = false }
-            else if let shortcut = Shortcut.custom(event) {
-                model.shortcut = shortcut
-                model.picking = false
-            } else { NSSound.beep() }
-            return nil
-        }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping),
             name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(sleeping),
@@ -77,16 +65,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc func sleeping() {
         model.cancel()
+        dismissMenu()
         correctionWindow?.close()
     }
 
+    // Accessory apps need an edit menu for the standard text field shortcuts.
+    private func installCommands() {
+        let commands = NSMenu()
+        let app = NSMenu(title: "Sotto")
+        commands.addItem(withTitle: "Sotto", action: nil, keyEquivalent: "").submenu = app
+        app.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        app.addItem(withTitle: "Quit Sotto", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = NSMenu(title: "Edit")
+        commands.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        NSApp.mainMenu = commands
+    }
+
     func status() {
-        let symbol = model.phase == .recording ? "waveform.circle.fill" :
-            (model.message == nil ? "waveform" : "exclamationmark.bubble")
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Sotto")
+        let symbol = switch model.phase {
+        case .recording: "waveform.circle.fill"
+        case .processing: "ellipsis.circle"
+        case .idle: model.message == nil ? "waveform" : "exclamationmark.circle"
+        }
+        let summary = model.message ?? model.status
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Sotto, \(summary)")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = model.message ?? "Sotto · \(model.status)"
+        item.button?.toolTip = "Sotto · \(summary)"
+        item.button?.setAccessibilityLabel("Sotto")
+        item.button?.setAccessibilityValue(summary)
     }
 
     @objc func openMenu() {
@@ -94,10 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             dismissMenu()
             return
         }
-        popover.animates = true
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        popover.appearance = model.glassStyle == .dark ? NSAppearance(named: .darkAqua) : NSApp.appearance
         if !preview { model.refresh() }
         guard let button = item.button else { return }
-        let controller = NSHostingController(rootView: MenuContent(model: model))
+        let controller = NSHostingController(rootView: MenuContent(model: model) { [weak self] in
+            self?.showSettings()
+        })
         popover.contentViewController = controller
         // AppKit calculates the arrow position before SwiftUI’s first layout pass.
         popover.contentSize = controller.view.fittingSize
@@ -127,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
             if event.window == nil {
                 self.dismissForOutsideClick(at: event.locationInWindow)
-            } else if event.window === self.window {
+            } else if event.window?.delegate === self {
                 self.dismissMenu()
             }
             return event
@@ -158,27 +176,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func popoverDidClose(_ notification: Notification) {
-        model.picking = false
         popover.contentViewController = nil
+    }
+
+    private func makeWindow(_ title: String, width: CGFloat, height: CGFloat) -> NSWindow {
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+                             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        panel.title = title
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        panel.tabbingMode = .disallowed
+        panel.center()
+        return panel
+    }
+
+    @objc func showSettings() {
+        dismissMenu()
+        if !preview { model.refresh() }
+        if settingsWindow == nil {
+            let settings = makeWindow("Sotto Settings", width: 520, height: 624)
+            settings.contentView = NSHostingView(rootView: SettingsView(model: model))
+            settingsWindow = settings
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     func showCorrections(entry: History.Entry? = nil, draft: CorrectionDraft? = nil) {
         dismissMenu()
-        let editor = correctionWindow ?? SetupWindow(contentRect: NSRect(x: 0, y: 0, width: 556, height: 548),
-                                                       styleMask: [.borderless], backing: .buffered, defer: false)
-        editor.isReleasedWhenClosed = false
-        editor.delegate = self
-        editor.isOpaque = false
-        editor.backgroundColor = .clear
-        editor.hasShadow = true
-        editor.isMovableByWindowBackground = true
-        editor.appearance = NSAppearance(named: .darkAqua)
-        editor.title = "Sotto corrections"
+        let editor = correctionWindow ?? makeWindow("Corrections", width: 560, height: 560)
         let lesson = draft ?? entry.map { CorrectionDraft(entries: model.history.entries, source: $0) }
-        editor.contentView = NSHostingView(rootView: CorrectionsView(model: model, draft: lesson) { [weak editor] in
+        let host = NSHostingView(rootView: CorrectionsView(model: model, draft: lesson) { [weak editor] in
             editor?.close()
         })
-        if correctionWindow == nil { editor.center() }
+        // A SwiftUI List has no useful ideal height for a fixed-size window.
+        host.sizingOptions = []
+        editor.contentView = host
         correctionWindow = editor
         NSApp.activate(ignoringOtherApps: true)
         editor.makeKeyAndOrderFront(nil)
@@ -188,23 +221,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         dismissMenu()
         if !preview { model.refresh() }
         if window == nil {
-            let card = SetupWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 456),
-                                   styleMask: [.borderless], backing: .buffered, defer: false)
-            card.isReleasedWhenClosed = false
-            card.delegate = self
-            card.isOpaque = false
-            card.backgroundColor = .clear
-            card.hasShadow = true
-            card.isMovableByWindowBackground = true
-            card.appearance = NSAppearance(named: .darkAqua)
-            card.title = "Set up Sotto"
+            let card = makeWindow("Set Up Sotto", width: 500, height: 450)
             card.contentView = NSHostingView(rootView: Onboarding(model: model, close: { [weak self] in
                 self?.window?.close()
             }, finish: { [weak self] in
                 UserDefaults.standard.set(true, forKey: "setupDone")
                 self?.window?.close()
             }))
-            card.center()
             window = card
             model.step = model.microphoneAllowed && model.accessible && model.listening ? (model.installed ? 3 : 2) : 1
             model.testing = true
@@ -218,12 +241,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        if notification.object as? NSWindow === settingsWindow { model.picking = false }
+    }
+
     func windowWillClose(_ notification: Notification) {
-        if let closing = notification.object as? NSWindow, closing === correctionWindow {
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === settingsWindow {
+            model.picking = false
+            settingsWindow = nil
+            return
+        }
+        if closing === correctionWindow {
             correctionWindow = nil
             return
         }
-        model.cancel()
+        guard closing === window else { return }
+        model.cancelTest()
         check?.invalidate()
         check = nil
         model.testing = false
@@ -237,5 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationWillTerminate(_ notification: Notification) {
         model.shutdown()
+        #if SCREENSHOTS
+        UserDefaults.standard.removePersistentDomain(forName: Self.previewSuite)
+        #endif
     }
 }

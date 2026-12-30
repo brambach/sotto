@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import SwiftUI
 
@@ -9,7 +10,6 @@ final class Pill {
     private var dismissal: Task<Void, Never>?
 
     init() {
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -22,7 +22,7 @@ final class Pill {
         panel.contentView = host
     }
 
-    func show(on display: NSScreen? = nil, rms: @escaping @MainActor () -> Float) {
+    func show(on display: NSScreen? = nil, style: GlassStyle = .system, rms: @escaping @MainActor () -> Float) {
         dismissal?.cancel()
         let screen = display ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let screen {
@@ -30,6 +30,7 @@ final class Pill {
             let y = max(screen.frame.minY, frame.minY + 18 - (panel.frame.height - 32) / 2)
             panel.setFrameOrigin(NSPoint(x: round(frame.midX - panel.frame.width / 2), y: y))
         }
+        face.style = style
         face.meter.start(rms)
         panel.orderFrontRegardless()
         face.state = .listening
@@ -56,6 +57,9 @@ final class Pill {
         face.meter.stop()
         if let failure {
             face.state = .error(failure)
+            if NSWorkspace.shared.isVoiceOverEnabled {
+                AccessibilityNotification.Announcement(failure).post()
+            }
             dismiss(after: 2100)
         } else {
             face.state = .idle
@@ -81,8 +85,8 @@ private final class Face {
 
         var width: CGFloat {
             switch self {
-            case .idle, .processing: 64
-            case .listening: 96
+            case .idle, .listening: 96
+            case .processing: 64
             case .pasted: 88
             case .error: 166
             }
@@ -102,6 +106,7 @@ private final class Face {
     #else
     let accessibilityPreview = false
     #endif
+    var style = GlassStyle.system
     let meter = VoiceMeter()
     var state = State.idle
 }
@@ -119,39 +124,27 @@ private struct CapsuleView: View {
         ZStack {
             switch state {
             case .listening, .idle:
-                MeterHost(view: face.meter, still: still, opaque: opaque).frame(width: 136, height: 72)
+                MeterHost(view: face.meter, still: still, opaque: opaque || contrast == .increased)
+                    .frame(width: 136, height: 72)
             case .processing:
-                Image(systemName: "ellipsis").font(.system(size: 21, weight: .bold))
+                Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !still)
             case .pasted:
                 Label("Pasted", systemImage: "checkmark")
             case .error(let message):
-                Label { Text(message) } icon: { Image(systemName: "exclamationmark.circle").foregroundStyle(.orange) }
+                Label(message, systemImage: "exclamationmark.circle")
             }
         }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(.white)
+        .font(.system(.callout, weight: .medium))
         .fixedSize()
         .frame(width: state.width, height: 32)
-        .background {
-            if opaque { Capsule().fill(Color(white: 0.13)) }
-            else {
-                Capsule().fill(LinearGradient(colors: [.white.opacity(0.09), .white.opacity(0.02)],
-                                              startPoint: .top, endPoint: .bottom))
-                    .glassEffect(.regular, in: Capsule())
-            }
-        }
-        .overlay {
-            Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.08), .white.opacity(0.2)],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing),
-                                   lineWidth: contrast == .increased ? 1.5 : 0.5)
-        }
-        .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
-        .environment(\.colorScheme, .dark)
+        .sottoGlass(face.style, in: Capsule(), opaque: opaque)
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         .opacity(state == .idle ? 0 : 1)
-        .scaleEffect(state == .idle && !still ? 0.86 : 1)
-        .animation(still ? nil : (state == .idle ? .easeOut(duration: 0.14) : .spring(duration: 0.28, bounce: 0.12)),
-                   value: state)
+        .scaleEffect(state == .idle && !still ? 0.94 : 1)
+        // Show the meter immediately. Animating the glass on entry can keep
+        // the hosting view laying out long after the meter has settled.
+        .animation(still || state == .listening ? nil : .easeOut(duration: state == .idle ? 0.14 : 0.18), value: state)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.label)
         .accessibilityHidden(state == .idle)
@@ -159,13 +152,14 @@ private struct CapsuleView: View {
 }
 
 private struct MeterHost: NSViewRepresentable {
+    @Environment(\.colorScheme) private var scheme
     let view: VoiceMeter
     let still: Bool
     let opaque: Bool
 
     func makeNSView(context: Context) -> VoiceMeter { view }
     func updateNSView(_ view: VoiceMeter, context: Context) {
-        view.configure(still: still, opaque: opaque)
+        view.configure(still: still, opaque: opaque, dark: scheme == .dark)
     }
 }
 
@@ -174,8 +168,9 @@ private struct MeterHost: NSViewRepresentable {
 @MainActor
 private final class VoiceMeter: NSView {
     private let glow = CALayer()
-    private let bars = (0..<13).map { _ in CALayer() }
-    private var levels = [CGFloat](repeating: 0, count: 7)
+    private let bars = (0..<11).map { _ in CALayer() }
+    private let peaks: [CGFloat] = [15, 10, 13, 7, 5, 2.5]
+    private var levels = [CGFloat](repeating: 0, count: 6)
     private var timer: Timer?
     private var input: (@MainActor () -> Float)?
     private var still = false
@@ -187,10 +182,9 @@ private final class VoiceMeter: NSView {
         glow.contents = Self.rim()
         layer?.addSublayer(glow)
         for (index, bar) in bars.enumerated() {
-            bar.position = CGPoint(x: CGFloat(index - 6) * 4.5 + 68, y: 36)
-            bar.backgroundColor = NSColor.white.cgColor
+            bar.position = CGPoint(x: CGFloat(index - 5) * 5 + 68, y: 36)
             bar.cornerRadius = 1.25
-            bar.opacity = 1 - Float(abs(index - 6)) * 0.035
+            bar.opacity = 1 - Float(abs(index - 5)) * 0.035
             layer?.addSublayer(bar)
         }
     }
@@ -209,7 +203,12 @@ private final class VoiceMeter: NSView {
         input = nil
     }
 
-    func configure(still: Bool, opaque: Bool) {
+    func configure(still: Bool, opaque: Bool, dark: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let ink = (dark ? NSColor.white : NSColor.black).cgColor
+        for bar in bars { bar.backgroundColor = ink }
+        CATransaction.commit()
         glow.isHidden = opaque
         guard self.still != still else { return }
         self.still = still
@@ -234,15 +233,13 @@ private final class VoiceMeter: NSView {
         let envelope = levels[0] + (level - levels[0]) * (level > levels[0] ? 0.64 : 0.23)
         levels.insert(envelope, at: 0)
         levels.removeLast()
-        let time = ProcessInfo.processInfo.systemUptime
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        glow.opacity = still ? 0.12 : Float(0.04 + 0.25 * envelope)
+        glow.opacity = still ? 0.12 : Float(0.035 + 0.24 * envelope)
         for (i, bar) in bars.enumerated() {
-            let distance = abs(i - 6)
-            let pulse = 0.79 + 0.21 * cos(time * 13 - Double(distance) * 1.45)
-            let amplitude = still ? (distance.isMultiple(of: 2) ? 0.72 : 0.44) : levels[distance] * pulse
-            let height = 2.5 + amplitude * CGFloat(14 - 2 * distance)
+            let distance = abs(i - 5)
+            let amplitude = still ? 0.72 : levels[distance]
+            let height = 2.5 + amplitude * peaks[distance]
             bar.bounds = CGRect(x: 0, y: 0, width: 2.5, height: height)
         }
         CATransaction.commit()
@@ -250,7 +247,7 @@ private final class VoiceMeter: NSView {
 
     // Rasterize the feathered light once at Retina resolution. The system draws the material.
     private static func rim() -> CGImage? {
-        let palette = [0x7aceef, 0x9cb9f6, 0xb9b5f0, 0xdcb3de, 0xffadc1, 0xf2c6b6]
+        let palette = [0x8ac6d5, 0x99bce8, 0xb5b2db]
         let width = 272, height = 144
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -263,7 +260,7 @@ private final class VoiceMeter: NSView {
                 let d = hypot(max(0, abs(x) - 32), y) - 15.4
                 let light = 0.7 * exp(-d * d / 0.55) + 0.24 * exp(-d * d / 6)
                 let alpha = min(1, light * (0.68 + 0.3 * sin(x / 15 + y / 14)))
-                let position = min(4.99, max(0, (x + 48 + y * 0.55) / 21))
+                let position = min(1.99, max(0, (x + 48 + y * 0.55) / 48))
                 let i = Int(position)
                 let fraction = position - Double(i)
                 let base = (row * width + col) * 4

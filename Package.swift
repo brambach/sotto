@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Sotto",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS("15.4")],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: [])
     ],

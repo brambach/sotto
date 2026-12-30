@@ -116,7 +116,7 @@ actor Recognizer {
         guard mode != .off else { return (text, false) }
         let stripped = Cleanup.stripFillers(text)
         guard mode == .apple, !stripped.isEmpty else { return (stripped, false) }
-        guard SystemLanguageModel.default.isAvailable else { return (stripped, true) }
+        guard #available(macOS 26, *), SystemLanguageModel.default.isAvailable else { return (stripped, true) }
         do {
             let session = LanguageModelSession(instructions: """
                 Correct punctuation and capitalization in the dictated text. Preserve its words and language.

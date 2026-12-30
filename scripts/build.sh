@@ -18,6 +18,9 @@ fi
 bin="$(swift build -c release --arch arm64 --show-bin-path)"
 mkdir -p "$app/Contents/"{MacOS,Resources}
 cp Resources/Info.plist "$app/Contents/"
+if [[ "${1:-}" == "--screenshots" ]]; then
+    plutil -replace CFBundleIdentifier -string org.sottoapp.Sotto.Preview "$app/Contents/Info.plist"
+fi
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/Sounds"
 cp Resources/Sounds/{start,stop,paste}.wav "$app/Contents/Resources/Sounds/"
@@ -33,6 +36,18 @@ codesign --force --timestamp=none --sign "$identity" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "$app"
 if [[ "${1:-}" == "--screenshots" ]]; then
-    mkdir -p .build/screenshots
-    "$app/Contents/MacOS/Sotto" --screenshots "$PWD/.build/screenshots"
+    root="$PWD/.build/screenshots"
+    if [[ "${2:-}" == "--matrix" ]]; then
+        for scheme in light dark; do
+            for style in system clear tinted dark; do
+                folder="$root/$scheme/$style"
+                mkdir -p "$folder"
+                echo "Rendering $scheme / $style"
+                SOTTO_SCHEME="$scheme" SOTTO_GLASS="$style" "$app/Contents/MacOS/Sotto" --screenshots "$folder"
+            done
+        done
+    else
+        mkdir -p "$root"
+        "$app/Contents/MacOS/Sotto" --screenshots "$root"
+    fi
 fi

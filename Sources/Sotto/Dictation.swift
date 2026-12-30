@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import FoundationModels
 import ServiceManagement
 import SottoCore
 import SwiftUI
@@ -11,6 +10,9 @@ final class Dictation {
 
     var phase: Phase = .idle
     var sounds: TactileSounds
+    var glassStyle: GlassStyle {
+        didSet { defaults.set(glassStyle.rawValue, forKey: "glassStyle") }
+    }
     var history = History()
     let corrections: CorrectionStore
     @ObservationIgnored var teach: (History.Entry?) -> Void = { _ in }
@@ -33,6 +35,8 @@ final class Dictation {
             }
         }
     }
+    @ObservationIgnored var setupIsKey: @MainActor () -> Bool = { false }
+    var shouldTest: Bool { testing && step == 3 && setupIsKey() }
     var testText = ""
     private(set) var didTestDictation = false
     var picking = false { didSet { keys.paused = picking } }
@@ -90,6 +94,7 @@ final class Dictation {
         self.recognizer = recognizer
         self.paste = paste
         self.destination = destination
+        glassStyle = defaults.string(forKey: "glassStyle").flatMap(GlassStyle.init) ?? .system
         sounds = TactileSounds(defaults: defaults)
         corrections = CorrectionStore(defaults: defaults)
         microphoneUID = defaults.string(forKey: "microphoneUID")
@@ -208,7 +213,7 @@ final class Dictation {
             failed = false
             posted = false
             blocked = false
-            isTest = testing && NSApp.isActive && step == 3
+            isTest = shouldTest
             unloadTask?.cancel()
             phase = .recording
             let id = UUID()
@@ -235,7 +240,7 @@ final class Dictation {
                 }
             }
             target = isTest ? nil : destination()
-            pill.show(on: target?.screen) { [weak self] in self?.capture?.rms() ?? 0 }
+            pill.show(on: target?.screen, style: glassStyle) { [weak self] in self?.capture?.rms() ?? 0 }
             Task {
                 do {
                     let value = try await task.value
@@ -339,6 +344,7 @@ final class Dictation {
         updateStatus()
     }
 
+    func cancelTest() { if isTest { cancel() } }
     func cancel() { keys.reset() }
     func shutdown() {
         keys.stop()

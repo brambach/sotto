@@ -96,6 +96,8 @@ def main():
     parser.add_argument("baseline_helper", type=Path)
     parser.add_argument("candidate_helper", type=Path)
     parser.add_argument("--runs", type=int, default=10, help="number of alternating pairs")
+    parser.add_argument("--preload-both", action="store_true",
+                        help="prepare both helpers during speech when both support the preload request")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -112,7 +114,7 @@ def main():
     expected = None
     for pair in range(args.runs):
         for name in (reversed(helpers) if pair % 2 else helpers):
-            texts, metrics = measure(helpers[name], name == "candidate", audio)
+            texts, metrics = measure(helpers[name], args.preload_both or name == "candidate", audio)
             if expected is None:
                 expected = texts[0]
             if not expected.strip() or texts != (expected, expected):

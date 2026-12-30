@@ -7,11 +7,12 @@ fail() {
 }
 
 check_requirements() {
-    [[ "$(uname -s)" == Darwin ]] || fail "Requires macOS 26 or later."
+    [[ "$(uname -s)" == Darwin ]] || fail "Requires macOS 15.6 or later to build Sotto."
     [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] || fail "Requires Apple silicon."
-    local macos xcode swift_version
+    local macos major minor xcode swift_version
     macos=$(sw_vers -productVersion)
-    [[ ${macos%%.*} -ge 26 ]] || fail "Update to macOS 26 or later."
+    IFS=. read -r major minor _ <<< "$macos"
+    (( major > 15 || (major == 15 && minor >= 6) )) || fail "Update to macOS 15.6 or later to build Sotto."
     xcode=$(xcodebuild -version 2>/dev/null) || fail "Install Xcode 26 or later, open it once and select it in Xcode Settings > Locations."
     [[ "$xcode" =~ ^Xcode[[:space:]]+([0-9]+) && ${BASH_REMATCH[1]} -ge 26 ]] || fail "Select Xcode 26 or later."
     swift_version=$(swift --version 2>/dev/null) || fail "Select a Swift 6.2 or later toolchain in Xcode."
