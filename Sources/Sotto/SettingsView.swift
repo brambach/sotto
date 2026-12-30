@@ -1,6 +1,7 @@
 import CoreAudio
 import SottoCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var model: Dictation
@@ -37,6 +38,39 @@ struct SettingsView: View {
                     }
                     MicrophonePicker(uid: $model.microphoneUID)
                     cleanup
+                }
+                Section("Corrections") {
+                    Toggle(isOn: $model.learningEnabled) {
+                        Text("Learn from my edits")
+                        Text("Sotto remembers repeated spelling fixes on this Mac.")
+                    }
+                    .toggleStyle(.switch)
+                    LabeledContent("Learned spellings") {
+                        Button("Review…") { model.teach(nil) }
+                    }
+                    LabeledContent {
+                        Button("Choose App…") {
+                            let panel = NSOpenPanel()
+                            panel.allowedContentTypes = [.application]
+                            panel.directoryURL = URL(filePath: "/Applications")
+                            panel.begin { response in
+                                guard response == .OK, let url = panel.url,
+                                      let id = Bundle(url: url)?.bundleIdentifier else { return }
+                                model.excludedApps.insert(id)
+                            }
+                        }
+                    } label: {
+                        Text("Excluded apps")
+                        Text("Skip learning and Recent in these apps.")
+                    }
+                    ForEach(model.excludedApps.sorted(), id: \.self) { id in
+                        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+                        let name = url?.deletingPathExtension().lastPathComponent ?? id
+                        LabeledContent(name) {
+                            Button("Remove") { model.excludedApps.remove(id) }
+                                .accessibilityLabel("Remove \(name) from excluded apps")
+                        }
+                    }
                 }
                 Section("General") {
                     appearance

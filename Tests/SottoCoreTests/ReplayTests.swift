@@ -33,6 +33,7 @@ private actor RecordedSpeech: Recording {
     let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
     let board = NSPasteboard.withUniqueName()
     var current = true
+    var allowsHistory = true
     var screen: NSScreen? { nil }
     var selection: CFRange? { CFRange(location: editor.selectedRange().location, length: 0) }
     var confirmed = false
@@ -67,7 +68,7 @@ private actor RecordedSpeech: Recording {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defaults.set(false, forKey: "tactileSounds")
     let model = Dictation(defaults: defaults, keys: keys, mic: RecordedSpeech(file: file), recognizer: worker,
-                          paste: Paste(board: editor.board, send: editor.receive), destination: { editor })
+                          paste: Paste(board: editor.board, send: editor.receive), destination: { _ in editor })
     defer {
         model.shutdown()
         editor.board.releaseGlobally()
@@ -131,5 +132,17 @@ private actor RecordedSpeech: Recording {
     try await dictate(cancel: true)
     #expect(editor.pastes == 2)
     #expect(model.history.entries.count == 3)
+    editor.allowsHistory = false
+    let previous = model.history.entries.map(\.id)
+    try await dictate()
+    #expect(model.history.entries.map(\.id) == previous)
+    #expect(editor.pastes == 2)
+    #expect(model.message?.contains("didn’t save") == true)
+    editor.current = true
+    editor.editor.string = ""
+    try await dictate()
+    #expect(editor.pastes == 3)
+    #expect(editor.editor.string == expected)
+    #expect(model.history.entries.map(\.id) == previous)
     await worker.unload()
 }

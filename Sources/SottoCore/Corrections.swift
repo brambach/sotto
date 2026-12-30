@@ -2,7 +2,7 @@ import Foundation
 
 // Match complete words. Keep accents, internal apostrophes and identifiers intact.
 // Whitespace can vary, but matches and their context never cross punctuation.
-private struct Words {
+struct Words {
     private static let pattern = try! NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}_]+(?:['’][\p{L}\p{M}\p{N}_]+)*"#)
     let text: String
     let ranges: [Range<String.Index>]
@@ -166,13 +166,20 @@ public struct Corrector: Sendable {
     private struct Rule: Sendable {
         let correction: Correction
         let keys: [String]
+        let automatic: Bool
     }
     private let rules: [String: [Rule]]
+    let protectedWords: Set<String>
 
-    public init(_ corrections: [Correction]) {
-        let ordered = corrections.map { Rule(correction: $0, keys: $0.heard.components(separatedBy: " ")) }
+    public init(_ corrections: [Correction], learned: [Correction] = []) {
+        let ordered = corrections.map { Rule(correction: $0, keys: $0.heard.components(separatedBy: " "), automatic: false) }
             .sorted { $0.keys.count > $1.keys.count }
-        rules = Dictionary(grouping: ordered, by: { $0.keys[0] })
+        // A manual phrase also protects the examples the user unchecked.
+        let protected = Set(ordered.flatMap { $0.keys + Words($0.correction.replacement).keys })
+        protectedWords = protected
+        let automatic = learned.filter { !protected.contains($0.heard) }
+            .map { Rule(correction: $0, keys: [$0.heard], automatic: true) }
+        rules = Dictionary(grouping: ordered + automatic, by: { $0.keys[0] })
     }
 
     private struct Edit {
@@ -194,9 +201,12 @@ public struct Corrector: Sendable {
                 // Advance even on excluded matches, just as we did when collecting examples.
                 let end = i + rule.keys.count
                 if rule.keys.count > 1 { next[correction.id] = end }
-                guard i >= (changes.last?.positions.upperBound ?? 0),
-                      correction.contexts.isEmpty || correction.applies(to: words.context(at: i, count: rule.keys.count))
-                else { continue }
+                guard i >= (changes.last?.positions.upperBound ?? 0) else { continue }
+                if rule.automatic {
+                    guard let context = words.learningContext(at: i), correction.contexts == [context] else { continue }
+                } else if !correction.contexts.isEmpty, !correction.applies(to: words.context(at: i, count: rule.keys.count)) {
+                    continue
+                }
                 changes.append(Edit(rule: correction, positions: i..<end, range: range))
             }
         }
@@ -224,11 +234,13 @@ public struct Corrector: Sendable {
         return true
     }
 
-    public func apply(_ text: String) -> String {
+    public func apply(_ text: String) -> String { apply(text, omitting: nil) }
+
+    func apply(_ text: String, omitting id: UUID?) -> String {
         let changes = edits(text)
         if changes.isEmpty { return text }
         var cursor = text.startIndex, result = ""
-        for edit in changes {
+        for edit in changes where edit.rule.id != id {
             result += text[cursor..<edit.range.lowerBound] + edit.rule.replacement
             cursor = edit.range.upperBound
         }

@@ -5,6 +5,7 @@ import SottoCore
 @MainActor
 protocol PasteDestination {
     var screen: NSScreen? { get }
+    var allowsHistory: Bool { get }
     var current: Bool { get }
     var selection: CFRange? { get }
     func inserted(_ text: String, at start: Int) -> Bool
@@ -12,8 +13,10 @@ protocol PasteDestination {
 
 @MainActor
 struct Destination: PasteDestination {
-    private let pid: pid_t
-    private let element: AXUIElement?
+    let pid: pid_t
+    let element: AXUIElement?
+    private let excluded: Bool
+    private let secureAtStart: Bool
     private let window: AXUIElement?
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -29,13 +32,70 @@ struct Destination: PasteDestination {
         return (value as! AXUIElement)
     }
 
-    init?() {
+    init?(excluding apps: Set<String>) {
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
         pid = app.processIdentifier
+        excluded = AppPrivacy.excludes(app.bundleIdentifier, additional: apps)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.12)
         element = Self.focused(pid, kAXFocusedUIElementAttribute)
         window = Self.focused(pid, kAXFocusedWindowAttribute)
+        let sensitive = element.map { Self.safeSubrole($0) == nil } ?? false
+        secureAtStart = IsSecureEventInputEnabled() || sensitive
+    }
+
+    // A normal NSTextView may have no subrole. A messaging error is different.
+    private static func safeSubrole(_ field: AXUIElement) -> String? {
+        AXUIElementSetMessagingTimeout(field, 0.05)
+        var result: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &result)
+        let subrole: String
+        switch status {
+        case .success:
+            guard let value = result as? String, value != kAXSecureTextFieldSubrole else { return nil }
+            subrole = value
+        case .attributeUnsupported, .noValue: subrole = ""
+        default: return nil
+        }
+        let protected = NSAccessibility.Attribute.containsProtectedContent.rawValue as CFString
+        switch AXUIElementCopyAttributeValue(field, protected, &result) {
+        case .success: return (result as? Bool) == false ? subrole : nil
+        case .attributeUnsupported, .noValue: return subrole
+        default: return nil
+        }
+    }
+
+    var allowsHistory: Bool {
+        guard !excluded, !secureAtStart, !IsSecureEventInputEnabled(), AXIsProcessTrusted(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, let element,
+              let now = Self.focused(pid, kAXFocusedUIElementAttribute), Self.safeSubrole(now) != nil else { return false }
+        return now == element || Self.safeSubrole(element) != nil
+    }
+
+    var canObserve: Bool {
+        guard !excluded, !secureAtStart, !IsSecureEventInputEnabled(), AXIsProcessTrusted(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let window, let element, window == Self.focused(pid, kAXFocusedWindowAttribute),
+              element == Self.focused(pid, kAXFocusedUIElementAttribute),
+              let role = Self.attribute(element, kAXRoleAttribute) as? String,
+              let subrole = Self.safeSubrole(element) else { return false }
+        return AppPrivacy.observable(role: role, subrole: subrole)
+    }
+
+    var characterCount: Int? {
+        guard !excluded, let element, !IsSecureEventInputEnabled() else { return nil }
+        return Self.attribute(element, kAXNumberOfCharactersAttribute) as? Int
+    }
+
+    func string(in range: CFRange) -> String? {
+        guard !excluded, let element, !IsSecureEventInputEnabled(), Self.safeSubrole(element) != nil else { return nil }
+        var range = range
+        guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
+        var result: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &result) == .success
+        else { return nil }
+        return result as? String
     }
 
     var screen: NSScreen? {
@@ -49,7 +109,7 @@ struct Destination: PasteDestination {
     }
 
     var selection: CFRange? {
-        guard let element, let value = Self.attribute(element, kAXSelectedTextRangeAttribute),
+        guard !excluded, let element, let value = Self.attribute(element, kAXSelectedTextRangeAttribute),
               CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
         guard AXValueGetValue(value as! AXValue, .cfRange, &range), range.location >= 0 else { return nil }
@@ -57,8 +117,8 @@ struct Destination: PasteDestination {
     }
 
     func inserted(_ text: String, at start: Int) -> Bool {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-              let element, let after = selection,
+        guard !excluded, current, let element, Self.focused(pid, kAXFocusedUIElementAttribute) == element,
+              let after = selection,
               Paste.caretAdvanced(after, from: start, by: text) else { return false }
         // Only ask for the inserted span. Some editors expose the caret alone.
         var range = CFRange(location: start, length: text.utf16.count)
@@ -70,12 +130,13 @@ struct Destination: PasteDestination {
     }
 
     var current: Bool {
-        guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
+        guard !secureAtStart, !IsSecureEventInputEnabled(), AXIsProcessTrusted(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
         let activeWindow = Self.focused(pid, kAXFocusedWindowAttribute)
         if let window, let activeWindow, window != activeWindow { return false }
         let now = Self.focused(pid, kAXFocusedUIElementAttribute)
         if let now {
-            if Self.attribute(now, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole { return false }
+            guard Self.safeSubrole(now) != nil else { return false }
             if let element, element != now {
                 // Browser accessibility trees can replace a node while preserving its identifier.
                 guard let window, window == activeWindow,
@@ -130,7 +191,7 @@ final class Paste {
         return 9
     }
 
-    func insert(_ text: String, into target: any PasteDestination, confirmed: (() -> Void)? = nil) -> Bool {
+    func insert(_ text: String, into target: any PasteDestination, confirmed: ((Int) -> Void)? = nil) -> Bool {
         restore()
         let code = Self.pasteKey()
         guard target.current, let source = CGEventSource(stateID: .privateState),
@@ -151,7 +212,7 @@ final class Paste {
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled else { return }
                     if target.inserted(text, at: start) {
-                        confirmed()
+                        confirmed(start)
                         return
                     }
                 }

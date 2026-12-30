@@ -6,17 +6,48 @@ import SottoCore
 final class CorrectionStore {
     private let defaults: UserDefaults
     private let key = "spellingCorrections"
+    private let learnedKey = "learnedSpellings"
     private(set) var rules: [Correction]
-    @ObservationIgnored private var corrector: Corrector
+    var learned: [Correction] { learner.learned }
+    var learningEnabled: Bool {
+        didSet {
+            defaults.set(learningEnabled, forKey: "learningEnabled")
+            if !learningEnabled { learner.discardPending() }
+            refresh()
+        }
+    }
+    private var learner: CorrectionLearner {
+        didSet {
+            if oldValue.learned != learned {
+                persist(learned, key: learnedKey)
+                refresh()
+            }
+        }
+    }
+    @ObservationIgnored private var corrector = Corrector([])
 
     init(defaults: UserDefaults = .standard) {
+        func load(_ key: String) -> [Correction] {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Correction].self, from: $0) } ?? []
+        }
         self.defaults = defaults
-        let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Correction].self, from: $0) } ?? []
-        rules = saved
-        corrector = Corrector(saved)
+        rules = load(key)
+        learner = CorrectionLearner(learned: load(learnedKey))
+        learningEnabled = defaults.object(forKey: "learningEnabled") as? Bool ?? true
+        refresh()
     }
 
     func apply(_ source: String) -> String { corrector.apply(source) }
+
+    @discardableResult
+    func observe(original: String, edited: String, session: UUID, source: String? = nil) -> Correction? {
+        guard learningEnabled else { return nil }
+        return learner.observe(original: original, edited: edited, session: session, using: corrector, source: source)
+    }
+
+    func discardPending() { learner.discardPending() }
+
+    func forget(_ rule: Correction) { learner.forget(rule) }
 
     func save(_ correction: Correction) {
         var updated = rules.filter { $0.id != correction.id && $0.heard != correction.heard }
@@ -28,7 +59,16 @@ final class CorrectionStore {
 
     private func replace(with updated: [Correction]) {
         rules = updated
-        corrector = Corrector(updated)
+        learner.discardPending()
+        persist(rules, key: key)
+        refresh()
+    }
+
+    private func refresh() {
+        corrector = Corrector(rules, learned: learningEnabled ? learned : [])
+    }
+
+    private func persist(_ rules: [Correction], key: String) {
         if rules.isEmpty { defaults.removeObject(forKey: key) }
         else { defaults.set(try? JSONEncoder().encode(rules), forKey: key) }
     }
@@ -121,9 +161,9 @@ final class CorrectionDraft: Identifiable {
         return nil
     }
 
-    func preview(_ rules: [Correction]) -> String? {
+    func preview(_ rules: [Correction], learned: [Correction] = []) -> String? {
         guard let source, let candidate, problem(rules) == nil else { return nil }
         let next = [candidate] + rules.filter { $0.id != id }
-        return Corrector(next).apply(source.source)
+        return Corrector(next, learned: learned).apply(source.source)
     }
 }

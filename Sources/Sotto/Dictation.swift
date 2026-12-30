@@ -15,6 +15,51 @@ final class Dictation {
     }
     var history = History()
     let corrections: CorrectionStore
+    var excludedApps: Set<String> {
+        didSet {
+            stopObserving()
+            corrections.discardPending()
+            defaults.set(excludedApps.sorted(), forKey: "excludedApps")
+        }
+    }
+    var learningEnabled: Bool {
+        get { corrections.learningEnabled }
+        set {
+            stopObserving()
+            corrections.learningEnabled = newValue
+            acknowledgeLearning()
+        }
+    }
+    private var noticeID: UUID?
+    @ObservationIgnored private var lastNotice: Date?
+    var learnedNotice: Correction? {
+        guard learningEnabled, let noticeID else { return nil }
+        return corrections.learned.first { $0.id == noticeID }
+    }
+
+    func observeEdit(original: String, edited: String, session: UUID, source: String? = nil, now: Date = Date()) {
+        guard learningEnabled else { return }
+        guard let newRule = corrections.observe(original: original, edited: edited, session: session, source: source) else {
+            if noticeID != nil && learnedNotice == nil { acknowledgeLearning() }
+            return
+        }
+        // Coalesce new spellings into an unread mark. Once opened, give it half an hour.
+        if learnedNotice == nil, let lastNotice, now.timeIntervalSince(lastNotice) < 1800 { return }
+        lastNotice = now
+        noticeID = newRule.id
+        updateStatus()
+    }
+
+    func acknowledgeLearning() {
+        noticeID = nil
+        updateStatus()
+    }
+
+    func forget(_ rule: Correction) {
+        corrections.forget(rule)
+        if noticeID == rule.id { acknowledgeLearning() }
+    }
+
     @ObservationIgnored var teach: (History.Entry?) -> Void = { _ in }
     var message: String? { didSet { updateStatus() } }
     var access = DictationAccess()
@@ -69,7 +114,9 @@ final class Dictation {
     @ObservationIgnored private let mic: any Recording
     @ObservationIgnored private let recognizer: Recognizer
     @ObservationIgnored private let paste: Paste
-    @ObservationIgnored private let destination: () -> (any PasteDestination)?
+    @ObservationIgnored private let destination: (Set<String>) -> (any PasteDestination)?
+    @ObservationIgnored private let watch = EditWatch()
+    @ObservationIgnored private var observingAllowed = false
     @ObservationIgnored private lazy var pill = Pill()
     @ObservationIgnored private var target: (any PasteDestination)?
     @ObservationIgnored private var isTest = false
@@ -85,8 +132,9 @@ final class Dictation {
 
     init(defaults: UserDefaults = .standard, keys: KeyListener = KeyListener(),
          mic: any Recording = Microphone(), recognizer: Recognizer = Recognizer(),
-         paste: Paste = Paste(), destination: @escaping () -> (any PasteDestination)? = { Destination() }) {
+         paste: Paste = Paste(), destination: @escaping (Set<String>) -> (any PasteDestination)? = { Destination(excluding: $0) }) {
         self.defaults = defaults
+        excludedApps = Set(defaults.stringArray(forKey: "excludedApps") ?? [])
         self.keys = keys
         self.mic = mic
         self.recognizer = recognizer
@@ -124,6 +172,7 @@ final class Dictation {
                                          accessibility: AXIsProcessTrusted(), start: keys.start, stop: keys.stop)
         guard access != next else { return }
         access = next
+        if !next.ready { stopObserving() }
         if testing && !access.ready { step = 1 }
         updateStatus()
     }
@@ -211,6 +260,7 @@ final class Dictation {
         case .start:
             guard phase == .idle, downloading == nil else { keys.reset(); return }
             guard ready else { keys.reset(); setup(); return }
+            stopObserving()
             message = nil
             failed = false
             posted = false
@@ -220,15 +270,17 @@ final class Dictation {
             phase = .recording
             let id = UUID()
             session = id
-            let task = Task {
-                try await mic.start(uid: microphoneUID) { [weak self] in
-                    Task { @MainActor in
-                        guard let self, self.session == id, self.phase == .recording else { return }
-                        self.message = "The microphone changed. Sotto stopped recording."
-                        self.perform(.stop)
-                        self.keys.reset()
-                    }
+            // Let the audio actor start while the main thread resolves the editor.
+            let changed: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.session == id, self.phase == .recording else { return }
+                    self.message = "The microphone changed. Sotto stopped recording."
+                    self.perform(.stop)
+                    self.keys.reset()
                 }
+            }
+            let task = Task.detached(priority: .userInitiated) { [mic, microphoneUID] in
+                try await mic.start(uid: microphoneUID, changed: changed)
             }
             startup = task
             if !loaded {
@@ -241,7 +293,8 @@ final class Dictation {
                     catch { if session == id { loaded = false } }
                 }
             }
-            target = isTest ? nil : destination()
+            target = isTest ? nil : destination(excludedApps)
+            observingAllowed = !isTest && learningEnabled
             pill.show(on: target?.screen, style: glassStyle) { [weak self] in self?.capture?.rms() ?? 0 }
             Task {
                 do {
@@ -313,18 +366,30 @@ final class Dictation {
             if isTest {
                 showTestTranscript(text)
             } else {
-                history.insert(text, source: source)
                 let id = session
                 if let target {
-                    posted = paste.insert(text, into: target) { [weak self] in
+                    posted = paste.insert(text, into: target) { [weak self] start in
                         guard let self, self.session == id else { return }
                         self.pill.pasted()
                         if self.sounds.audible { Task { await self.sounds.play(.paste) } }
+                        guard self.observingAllowed, self.learningEnabled,
+                              let target = target as? Destination else { return }
+                        self.watch.start(target, text: text, start: start) { [weak self] edited in
+                            guard let self, self.session == id, self.observingAllowed else { return }
+                            self.observeEdit(original: text, edited: edited, session: id, source: source)
+                        }
                     }
-                    if posted { return }
                 }
-                blocked = true
+                let remember = target?.allowsHistory == true
+                if remember { history.insert(text, source: source) }
+                else { stopObserving() }
+                if posted { return }
+                blocked = remember
                 failed = true
+                guard remember else {
+                    message = "Couldn’t paste here. Sotto didn’t save this dictation."
+                    return
+                }
                 message = NSPasteboard.general.accessBehavior == .alwaysDeny
                     ? "Allow Sotto in System Settings under Privacy & Security, then Paste from Other Apps."
                     : "Couldn’t paste safely. Click the transcript to copy it."
@@ -347,8 +412,26 @@ final class Dictation {
     }
 
     func cancelTest() { if isTest { cancel() } }
-    func cancel() { keys.reset() }
+    private func stopObserving() {
+        observingAllowed = false
+        watch.stop()
+    }
+
+    func appChanged(to pid: pid_t?) {
+        stopObserving()
+        // Changing apps mid-take breaks the connection to the original field.
+        if let original = target as? Destination, original.pid != pid { target = nil }
+    }
+
+    func clearRecent() {
+        stopObserving()
+        corrections.discardPending()
+        history = History()
+    }
+
+    func cancel() { stopObserving(); keys.reset() }
     func shutdown() {
+        stopObserving()
         keys.stop()
         paste.restore()
     }

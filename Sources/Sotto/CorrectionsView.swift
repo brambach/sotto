@@ -42,8 +42,20 @@ struct CorrectionsView: View {
         .onChange(of: model.history.entries.isEmpty) { if model.history.entries.isEmpty { close() } }
     }
 
+    private func spelling(_ rule: Correction) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(rule.heard).foregroundStyle(.secondary)
+                Image(systemName: "arrow.right").imageScale(.small).foregroundStyle(.secondary)
+                Text(rule.replacement).fontWeight(.semibold)
+            }
+            Text(scope(rule)).font(.callout).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+    }
+
     @ViewBuilder private var library: some View {
-        if model.corrections.rules.isEmpty {
+        if model.corrections.rules.isEmpty && model.corrections.learned.isEmpty {
             VStack(spacing: SottoDesign.gap) {
                 Image(systemName: "textformat")
                     .font(.largeTitle)
@@ -58,32 +70,41 @@ struct CorrectionsView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            Text("Choose a correction to edit it, or click the pencil in Recent to start with a dictation.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            List(model.corrections.rules) { rule in
-                Button {
-                    draft = CorrectionDraft(entries: model.history.entries, rule: rule)
-                } label: {
-                    HStack(spacing: SottoDesign.gap) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) {
-                                Text(rule.heard).foregroundStyle(.secondary)
-                                Image(systemName: "arrow.right").imageScale(.small).foregroundStyle(.secondary)
-                                Text(rule.replacement).fontWeight(.semibold)
+            List {
+                if !model.corrections.learned.isEmpty {
+                    Section(model.learningEnabled ? "Learned from your edits" : "Learned from your edits (off)") {
+                        ForEach(model.corrections.learned) { rule in
+                            HStack(spacing: SottoDesign.gap) {
+                                spelling(rule)
+                                Spacer(minLength: 0)
+                                Button("Undo") { model.forget(rule) }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("Forget “\(rule.replacement)”")
                             }
-                            Text(scope(rule)).font(.callout).foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
                         }
-                        .lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.forward").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Change “\(rule.heard)” to “\(rule.replacement)”. \(scope(rule))")
-                .accessibilityHint("Edit this correction")
+                if !model.corrections.rules.isEmpty {
+                    Section("Added by you") {
+                        ForEach(model.corrections.rules) { rule in
+                            Button {
+                                draft = CorrectionDraft(entries: model.history.entries, rule: rule)
+                            } label: {
+                                HStack(spacing: SottoDesign.gap) {
+                                    spelling(rule)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.forward").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                                }
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Change “\(rule.heard)” to “\(rule.replacement)”. \(scope(rule))")
+                            .accessibilityHint("Edit this correction")
+                        }
+                    }
+                }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -270,7 +291,7 @@ private struct LessonView: View {
                     }
             }
             Spacer()
-            if let text = draft.preview(store.rules), text != draft.source?.text {
+            if let text = draft.preview(store.rules, learned: store.learningEnabled ? store.learned : []), text != draft.source?.text {
                 Button(copied ? "Copied" : "Copy corrected text", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     copied = NSPasteboard.general.setString(text, forType: .string)

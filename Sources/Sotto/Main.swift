@@ -53,6 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         Task { await screenshots() }
         #else
         model.refresh()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(focusChanged),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if CommandLine.arguments.contains("--report-permissions") {
             let result = "pid=\(getpid()) AXIsProcessTrusted=\(model.access.accessibility) " +
                 "microphoneAuthorized=\(model.access.microphone == .authorized) " +
@@ -81,6 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
+    @objc private func focusChanged(_ notification: Notification) {
+        let active = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        model.appChanged(to: active?.processIdentifier)
+        if active?.processIdentifier != getpid() { dismissMenu() }
+    }
+
     @objc func sleeping() {
         model.cancel()
         dismissMenu()
@@ -107,12 +115,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func status() {
+        let learned = model.phase == .idle && model.message == nil && model.learnedNotice != nil
         let symbol = switch model.phase {
         case .recording: "waveform.circle.fill"
-        case .processing: "ellipsis.circle"
-        case .idle: model.message == nil ? "waveform" : "exclamationmark.circle"
+        case .processing: "waveform"
+        case .idle: learned ? "waveform.badge.plus" : model.message == nil ? "waveform" : "exclamationmark.circle"
         }
-        let summary = model.message ?? model.status
+        let summary = learned ? "Learned a spelling. Open Sotto to review it." : model.message ?? model.status
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Sotto, \(summary)")?
             .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
         image?.isTemplate = true
@@ -149,8 +158,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func popoverWillShow(_ notification: Notification) {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated),
-            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         outsideClick = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] event in
             self?.dismissForOutsideClick(at: event.locationInWindow)
         }
@@ -178,15 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         dismissMenu()
     }
 
-    @objc private func appActivated(_ notification: Notification) {
-        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-        dismissMenu()
-    }
-
     func popoverWillClose(_ notification: Notification) {
-        NSWorkspace.shared.notificationCenter.removeObserver(self,
-            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if let outsideClick { NSEvent.removeMonitor(outsideClick) }
         if let localClick { NSEvent.removeMonitor(localClick) }
         outsideClick = nil
@@ -194,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if model.learnedNotice != nil { model.acknowledgeLearning() }
         popover.contentViewController = nil
     }
 

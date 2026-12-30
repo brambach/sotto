@@ -35,6 +35,23 @@ struct MenuContent: View {
             if let message = model.message {
                 notice(message)
             }
+            if let rule = model.learnedNotice {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.badge.plus")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    Button { model.teach(nil) } label: {
+                        Text("Learned “\(Text(rule.replacement).fontWeight(.medium))”")
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show learned spellings")
+                    Spacer(minLength: 0)
+                    Button("Undo") { model.forget(rule) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Forget “\(rule.replacement)”")
+                }
+            }
             recent
             HStack(spacing: 16) {
                 Button("Corrections…") { model.teach(nil) }
@@ -127,7 +144,7 @@ struct MenuContent: View {
                     Button("Clear") {
                         resetFeedback?.cancel()
                         copied = nil
-                        model.history = History()
+                        model.clearRecent()
                     }
                     .buttonStyle(.borderless)
                     .font(.callout)
